@@ -1,0 +1,95 @@
+from collections import defaultdict
+
+from fastapi import APIRouter, FastAPI
+
+from app.auth import Admin, CurrentAccount, Driver, Operator, router as auth_router
+from app.bookings import router as bookings_router
+from app.database import Db
+from app.engagement import router as engagement_router
+from app.listings import router as listings_router
+from app.operations import router as operations_router
+from app.verification import router as verification_router
+from app.schemas import AdminOverview, ApprovalSummary, ChargerSummary, Identity, StationSummary, VehicleSummary
+
+app = FastAPI(title="ChargeLink API", version="0.2.0", max_body_size=8 * 1024 * 1024)
+api = APIRouter(prefix="/api/v1")
+api.include_router(auth_router)
+api.include_router(listings_router)
+api.include_router(bookings_router)
+api.include_router(operations_router)
+api.include_router(engagement_router)
+api.include_router(verification_router)
+
+
+@app.get("/health", tags=["infrastructure"])
+def health(db: Db) -> dict[str, str]:
+    db.execute("SELECT 1")
+    return {"status": "ok"}
+
+
+@api.get("/me", tags=["account"])
+def me(account: CurrentAccount) -> Identity:
+    return Identity.model_validate(account)
+
+
+@api.get("/driver/vehicles", tags=["driver"])
+def driver_vehicles(driver: Driver, db: Db) -> list[VehicleSummary]:
+    return [VehicleSummary.model_validate(row) for row in db.execute("""
+        SELECT * FROM vehicles WHERE driver_id = %s AND archived_at IS NULL
+        ORDER BY is_default DESC, created_at, id
+    """, (driver["id"],))]
+
+
+@api.get("/operator/stations", tags=["operator"])
+def operator_stations(operator: Operator, db: Db) -> list[StationSummary]:
+    stations = db.execute("""
+        SELECT s.id, r.name, r.address, r.station_type, r.public_area, r.latitude, r.longitude, r.facilities,
+               r.approval_status, s.availability_status,
+               (SELECT d.reason FROM approval_decisions d WHERE d.station_revision_id = r.id
+                ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS approval_reason
+        FROM stations s JOIN LATERAL (
+            SELECT * FROM station_revisions WHERE station_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1
+        ) r ON true
+        WHERE s.operator_id = %s AND s.archived_at IS NULL ORDER BY r.name, s.id
+    """, (operator["id"],)).fetchall()
+    by_station = defaultdict(list)
+    for row in db.execute("""
+        SELECT c.id, c.station_id, c.availability_status, r.charger_type, r.connector_type,
+               r.power_kw, r.price_per_hour_paise, r.approval_status,
+               (SELECT d.reason FROM approval_decisions d WHERE d.charger_revision_id = r.id
+                ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS approval_reason,
+               coalesce(r.proposed_schedule, (SELECT jsonb_agg(jsonb_build_object(
+                   'weekday', h.weekday, 'opens_at', h.opens_at, 'closes_at', h.closes_at) ORDER BY h.weekday, h.opens_at)
+                   FROM charger_operating_hours h WHERE h.charger_id = c.id), '[]'::jsonb) AS schedule
+        FROM chargers c JOIN LATERAL (
+            SELECT * FROM charger_revisions WHERE charger_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
+        ) r ON true
+        WHERE c.station_id = ANY(%s) AND c.archived_at IS NULL ORDER BY c.created_at, c.id
+    """, ([station["id"] for station in stations],)):
+        by_station[row["station_id"]].append(ChargerSummary.model_validate(row))
+    return [StationSummary(**station, chargers=by_station[station["id"]]) for station in stations]
+
+
+@api.get("/admin/overview", tags=["admin"])
+def admin_overview(_: Admin, db: Db) -> AdminOverview:
+    counts = db.execute("""
+        SELECT (SELECT count(*) FROM operator_profiles) AS operators,
+               (SELECT count(*) FROM stations WHERE archived_at IS NULL) AS stations,
+               (SELECT count(*) FROM chargers WHERE archived_at IS NULL) AS chargers,
+               (SELECT count(*) FROM accounts WHERE role = 'driver' AND disabled_at IS NULL) AS drivers,
+               (SELECT count(*) FROM station_revisions r JOIN stations s ON s.id = r.station_id
+                WHERE r.approval_status IN ('submitted','resubmitted','under_review') AND s.archived_at IS NULL)
+               + (SELECT count(*) FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
+                  WHERE r.approval_status IN ('submitted','resubmitted','under_review') AND c.archived_at IS NULL)
+               AS awaiting_review
+    """).fetchone()
+    decisions = db.execute("""
+        SELECT d.decision, d.actor_type, coalesce(sr.name, concat(cr.connector_type, ' charger')) AS target,
+               d.reason, d.created_at
+        FROM approval_decisions d LEFT JOIN station_revisions sr ON sr.id = d.station_revision_id
+        LEFT JOIN charger_revisions cr ON cr.id = d.charger_revision_id ORDER BY d.created_at DESC, d.id DESC LIMIT 8
+    """)
+    return AdminOverview(**counts, recent_decisions=[ApprovalSummary.model_validate(row) for row in decisions])
+
+
+app.include_router(api)

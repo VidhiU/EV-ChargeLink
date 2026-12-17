@@ -1,0 +1,189 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { api, ApiError, getSession, requireWorkspace } from "@/lib/api";
+import { isRole } from "@/lib/contracts";
+import { sampleFileLimit } from "@/lib/uploads";
+import type { FormState } from "./workflow-form";
+
+const field = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
+const json = (body: unknown, method = "POST") => ({ method, body: JSON.stringify(body) });
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function id(form: FormData) {
+  const value = field(form, "id");
+  if (!uuid.test(value)) throw new ApiError(422, "Choose a valid record.");
+  return value;
+}
+
+function paise(value: string) {
+  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(value)) throw new ApiError(422, "Enter an amount in rupees.");
+  const [whole, fraction = ""] = value.split(".");
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+
+function handle(error: unknown): FormState {
+  return { error: error instanceof ApiError && error.status < 500 ? error.message : "ChargeLink could not save the change." };
+}
+
+export async function driverTool(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("driver");
+  try {
+    const target = id(form);
+    const action = field(form, "action");
+    switch (action) {
+      case "favorite":
+      case "unfavorite":
+        await api(`/api/v1/driver/favorites/${target}`, { method: action === "favorite" ? "PUT" : "DELETE" }, token);
+        revalidatePath("/driver/favorites");
+        revalidatePath(`/driver/stations/${target}`);
+        break;
+      case "report": {
+        const upload = form.get("photo");
+        let photo: { filename: string; base64: string } | undefined;
+        if (upload instanceof File && upload.size) {
+          if (upload.size > sampleFileLimit) throw new ApiError(422, "The attachment must be no larger than 2 MB.");
+          photo = { filename: upload.name, base64: Buffer.from(await upload.arrayBuffer()).toString("base64") };
+        }
+        await api(`/api/v1/driver/bookings/${target}/complaint`, json({
+          category: field(form, "category"), description: field(form, "description"), photo,
+        }), token);
+        revalidatePath("/driver/complaints");
+        revalidatePath(`/driver/bookings/${target}`);
+        break;
+      }
+      case "review":
+        await api(`/api/v1/driver/bookings/${target}/review`, json({
+          rating: Number(field(form, "rating")), content: field(form, "content"),
+        }), token);
+        revalidatePath(`/driver/bookings/${target}`);
+        break;
+      case "remove-review":
+        await api(`/api/v1/driver/bookings/${target}/review`, { method: "DELETE" }, token);
+        revalidatePath(`/driver/bookings/${target}`);
+        break;
+      case "archive-vehicle":
+        await api(`/api/v1/driver/vehicles/${target}`, { method: "DELETE" }, token);
+        revalidatePath("/driver/vehicles");
+        break;
+      case "edit-vehicle":
+        await api(`/api/v1/driver/vehicles/${target}`, json({
+          make: field(form, "make"), model: field(form, "model"), registration_number: field(form, "registration"),
+          connector_type: field(form, "connector"), battery_kwh: field(form, "battery"),
+          max_ac_kw: field(form, "max_ac") || null, max_dc_kw: field(form, "max_dc") || null,
+          is_default: form.has("is_default"),
+        }, "PATCH"), token);
+        revalidatePath("/driver/vehicles");
+        break;
+      default:
+        throw new ApiError(422, "Choose an action.");
+    }
+    return { notice: "Saved." };
+  } catch (error) {
+    return handle(error);
+  }
+}
+
+export async function operatorTool(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("operator");
+  try {
+    const action = field(form, "action");
+    if (action === "withdraw") {
+      await api("/api/v1/operator/withdrawals", json({ amount_paise: paise(field(form, "amount")) }), token);
+      revalidatePath("/operator/wallet");
+      return { notice: "Withdrawal requested." };
+    }
+    const target = id(form);
+    if (action === "appeal") {
+      await api(`/api/v1/operator/appeals/${target}`, json({ reason: field(form, "reason") }), token);
+      revalidatePath("/operator/appeals");
+    } else if (action === "cancel-booking") {
+      await api(`/api/v1/operator/bookings/${target}/cancel`, json({
+        category: field(form, "category"), reason: field(form, "reason"),
+      }), token);
+      revalidatePath("/operator/bookings");
+    } else if (action === "station-state" || action === "charger-state") {
+      const status = field(form, "status");
+      if (status !== "active" && status !== "paused") throw new ApiError(422, "Choose an availability state.");
+      const collection = action === "station-state" ? "stations" : "chargers";
+      await api(`/api/v1/operator/${collection}/${target}/availability/${status}`, { method: "POST" }, token);
+      revalidatePath("/operator", "page");
+      revalidatePath("/operator/stations/[stationId]", "page");
+    } else throw new ApiError(422, "Choose an action.");
+    return { notice: "Saved." };
+  } catch (error) {
+    return handle(error);
+  }
+}
+
+export async function adminTool(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("admin");
+  try {
+    const action = field(form, "action");
+    if (action === "settings") {
+      await api("/api/v1/admin/settings", json({
+        commission_bps: Math.round(Number(field(form, "commission_percent")) * 100), hold_minutes: Number(field(form, "hold_minutes")),
+        escrow_hours: Number(field(form, "escrow_hours")), advance_days: Number(field(form, "advance_days")),
+        escalation_hours: Number(field(form, "escalation_hours")), minimum_withdrawal_paise: paise(field(form, "minimum")),
+      }, "PUT"), token);
+      revalidatePath("/admin/settings");
+    } else if (action === "verification-settings") {
+      await api("/api/v1/admin/verification/settings", json({
+        auto_decisions: form.has("auto_decisions"), approve_threshold: Number(field(form, "approve_threshold")),
+        reject_threshold: Number(field(form, "reject_threshold")), audit_percent: Number(field(form, "audit_percent")),
+        prior_approvals: Number(field(form, "prior_approvals")),
+      }, "PUT"), token);
+      revalidatePath("/admin/verification");
+    } else if (action === "appeal") {
+      await api(`/api/v1/admin/appeals/${id(form)}`, json({
+        decision: field(form, "decision"), reason: field(form, "reason"),
+      }), token);
+      revalidatePath("/admin/appeals");
+    } else if (action === "revoke") {
+      const target = field(form, "target");
+      if (target !== "station" && target !== "charger") throw new ApiError(422, "Choose an approval.");
+      await api(`/api/v1/admin/approvals/${target}/${id(form)}/revoke`, json({ reason: field(form, "reason") }), token);
+      revalidatePath("/admin/accounts/[accountId]", "page");
+    } else if (action === "govern") {
+      await api(`/api/v1/admin/stations/${id(form)}/governance`, json({
+        action: field(form, "decision"), reason: field(form, "reason"),
+      }), token);
+      revalidatePath("/admin/accounts/[accountId]", "page");
+    } else if (action === "withdrawal") {
+      await api(`/api/v1/admin/withdrawals/${id(form)}`, json({
+        action: field(form, "decision"), reason: field(form, "reason"),
+      }), token);
+      revalidatePath("/admin/withdrawals");
+    } else throw new ApiError(422, "Choose an action.");
+    return { notice: "Saved." };
+  } catch (error) {
+    return handle(error);
+  }
+}
+
+export async function complaintTool(_: FormState, form: FormData): Promise<FormState> {
+  const role = field(form, "role");
+  if (!isRole(role)) return { error: "Choose a workspace." };
+  const { token } = await requireWorkspace(role);
+  try {
+    await api(`/api/v1/complaints/${id(form)}/decision`, json({
+      action: field(form, "decision"), remark: field(form, "remark"),
+    }), token);
+    revalidatePath(`/${role}/complaints`);
+    return { notice: "Complaint updated." };
+  } catch (error) {
+    return handle(error);
+  }
+}
+
+export async function readInbox(_: FormState): Promise<FormState> {
+  const session = await getSession();
+  if (!session) return { error: "Sign in first." };
+  try {
+    await api("/api/v1/notifications/read", { method: "POST" }, session.token);
+    revalidatePath("/account/notifications");
+    return { notice: "Notifications marked as read." };
+  } catch (error) {
+    return handle(error);
+  }
+}

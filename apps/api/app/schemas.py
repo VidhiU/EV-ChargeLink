@@ -1,0 +1,111 @@
+from datetime import datetime, time
+from decimal import Decimal
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+
+Role = Literal["driver", "operator", "admin"]
+Phone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+[1-9][0-9]{7,14}$")]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+
+
+class OtpStart(BaseModel):
+    phone: Phone
+
+
+class OtpStarted(BaseModel):
+    challenge_id: UUID
+    expires_at: datetime
+
+
+class OtpVerify(BaseModel):
+    challenge_id: UUID
+    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{6}$")]
+
+
+class PasswordLogin(BaseModel):
+    role: Literal["operator", "admin"]
+    email: Email
+    password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+
+
+class Identity(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    role: Role
+    display_name: str
+
+
+class SessionStarted(BaseModel):
+    token: str
+    expires_at: datetime
+    account: Identity
+
+
+class VehicleSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    make: str
+    model: str
+    registration_number: str
+    battery_kwh: Decimal
+    connector_type: str
+    is_default: bool
+    max_ac_kw: Decimal | None = None
+    max_dc_kw: Decimal | None = None
+
+
+class OperatingHours(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    weekday: int
+    opens_at: time
+    closes_at: time | None
+
+
+class ChargerSummary(BaseModel):
+    id: UUID
+    charger_type: str
+    connector_type: str
+    power_kw: Decimal
+    price_per_hour_paise: int
+    approval_status: str
+    availability_status: str
+    approval_reason: str | None = None
+    schedule: list[OperatingHours] = Field(default_factory=list)
+
+
+class StationSummary(BaseModel):
+    id: UUID
+    name: str
+    address: str
+    approval_status: str
+    availability_status: str
+    station_type: str
+    public_area: str | None
+    latitude: Decimal
+    longitude: Decimal
+    facilities: list[str]
+    approval_reason: str | None = None
+    chargers: list[ChargerSummary]
+
+
+class ApprovalSummary(BaseModel):
+    decision: str
+    actor_type: str
+    target: str
+    reason: str
+    created_at: datetime
+
+
+class AdminOverview(BaseModel):
+    operators: int
+    stations: int
+    chargers: int
+    drivers: int
+    awaiting_review: int
+    recent_decisions: list[ApprovalSummary]

@@ -1,0 +1,411 @@
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, Field, StringConstraints
+from urllib.parse import quote
+
+from app.auth import Admin, CurrentAccount, Driver, Operator
+from app.bookings import driver_booking
+from app.database import Connection, Db, Row
+from app.events import audit, notify, notify_admins
+from app.listings import SampleProof, decode_proof
+
+router = APIRouter(tags=["operations"])
+Remark = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
+
+
+class Cancellation(BaseModel):
+    category: Literal["charger_fault", "operator_unavailable", "other"]
+    reason: Remark
+
+
+class Governance(BaseModel):
+    action: Literal["suspend", "close", "reactivate"]
+    reason: Remark
+
+
+class ComplaintInput(BaseModel):
+    category: Literal["charger_fault", "operator_unavailable", "other"]
+    description: Remark
+    photo: SampleProof | None = None
+
+
+class ComplaintDecision(BaseModel):
+    action: Literal["review", "resolve", "reject", "withdraw", "escalate"]
+    remark: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+
+
+class WithdrawalInput(BaseModel):
+    amount_paise: int = Field(gt=0, le=100_000_000_000)
+
+
+class WithdrawalDecision(BaseModel):
+    action: Literal["paid", "rejected"]
+    reason: Remark
+
+
+class PlatformSettings(BaseModel):
+    commission_bps: int = Field(ge=0, le=10000)
+    hold_minutes: int = Field(ge=1, le=60)
+    escrow_hours: int = Field(ge=1, le=168)
+    advance_days: int = Field(ge=1, le=90)
+    escalation_hours: int = Field(ge=1, le=168)
+    minimum_withdrawal_paise: int = Field(gt=0, le=100_000_000_000)
+
+
+BOOKING_OWNER = """
+    SELECT b.*, sl.starts_at, s.id AS station_id, s.operator_id
+    FROM bookings b JOIN booking_slots sl ON sl.id = b.slot_id
+    JOIN chargers c ON c.id = sl.charger_id JOIN stations s ON s.id = c.station_id
+"""
+
+
+def refund_booking(db: Connection, booking: Row, reason: str) -> None:
+    result = db.execute("""
+        INSERT INTO booking_refunds (booking_id, amount_paise, reason) VALUES (%s,%s,%s)
+        ON CONFLICT (booking_id) DO NOTHING RETURNING booking_id
+    """, (booking["id"], booking["amount_paise"], reason)).fetchone()
+    if result:
+        notify(db, booking["driver_id"], f"refund:{booking['id']}", "Your test payment was refunded.",
+               f"/driver/bookings/{booking['id']}")
+
+
+def cancel_booking(db: Connection, booking: Row, actor_id: UUID, reason: str) -> None:
+    db.execute("UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancellation_reason = %s WHERE id = %s",
+               (reason, booking["id"]))
+    complaint = db.execute("""
+        UPDATE complaints SET status = 'resolved', appeal_until = NULL
+        WHERE booking_id = %s AND status NOT IN ('resolved','withdrawn') RETURNING id
+    """, (booking["id"],)).fetchone()
+    if complaint:
+        db.execute("INSERT INTO complaint_events (id, complaint_id, actor_id, action, remark) VALUES (%s,%s,%s,%s,%s)",
+                   (uuid4(), complaint["id"], actor_id, "resolved", "Booking cancelled with a full refund."))
+    refund_booking(db, booking, reason)
+    notify(db, booking["driver_id"], f"cancel:{booking['id']}", f"Your booking was cancelled. {reason}",
+           f"/driver/bookings/{booking['id']}")
+    notify(db, booking["operator_id"], f"cancel:{booking['id']}", f"A booking was cancelled. {reason}", "/operator/bookings")
+    notify_admins(db, f"cancel:{booking['id']}", f"A booking was cancelled. {reason}", "/admin/payments")
+    audit(db, "booking_cancelled", booking["id"], actor_id, reason)
+
+
+@router.post("/operator/bookings/{booking_id}/cancel", status_code=204)
+def operator_cancel(booking_id: UUID, payload: Cancellation, operator: Operator, db: Db) -> None:
+    booking = db.execute(BOOKING_OWNER + " WHERE b.id = %s AND s.operator_id = %s FOR UPDATE OF b",
+                         (booking_id, operator["id"])).fetchone()
+    if booking is None:
+        raise HTTPException(404, "Booking not found.")
+    if booking["status"] == "cancelled":
+        return
+    if booking["status"] != "confirmed" or booking["starts_at"] + timedelta(hours=1) <= datetime.now(UTC):
+        raise HTTPException(409, "Only confirmed bookings can be cancelled before the slot ends.")
+    cancel_booking(db, booking, operator["id"], f"{payload.category.replace('_', ' ')} — {payload.reason}")
+    db.commit()
+
+
+@router.post("/operator/stations/{station_id}/availability/{status}", status_code=204)
+def station_pause(station_id: UUID, status: Literal["active", "paused"], operator: Operator, db: Db) -> None:
+    result = db.execute("""
+        UPDATE stations SET availability_status = %s
+        WHERE id = %s AND operator_id = %s AND archived_at IS NULL AND availability_status IN ('active','paused')
+        RETURNING id
+    """, (status, station_id, operator["id"])).fetchone()
+    if not result:
+        raise HTTPException(409, "Only your active or paused stations can be changed.")
+    db.commit()
+
+
+@router.post("/operator/chargers/{charger_id}/availability/{status}", status_code=204)
+def charger_pause(charger_id: UUID, status: Literal["active", "paused"], operator: Operator, db: Db) -> None:
+    result = db.execute("""
+        UPDATE chargers c SET availability_status = %s FROM stations s
+        WHERE c.id = %s AND c.station_id = s.id AND s.operator_id = %s
+          AND s.archived_at IS NULL AND c.archived_at IS NULL AND c.availability_status IN ('active','paused')
+        RETURNING c.id
+    """, (status, charger_id, operator["id"])).fetchone()
+    if not result:
+        raise HTTPException(409, "Only your active or paused chargers can be changed.")
+    db.commit()
+
+
+@router.post("/admin/stations/{station_id}/governance", status_code=204)
+def govern_station(station_id: UUID, payload: Governance, admin: Admin, db: Db) -> None:
+    station = db.execute("SELECT * FROM stations WHERE id = %s AND archived_at IS NULL FOR UPDATE",
+                         (station_id,)).fetchone()
+    if not station:
+        raise HTTPException(404, "Station not found.")
+    target = {"suspend": "suspended", "close": "closed", "reactivate": "active"}[payload.action]
+    if station["availability_status"] == target:
+        return
+    if station["availability_status"] == "closed" or (target == "active" and station["availability_status"] != "suspended"):
+        raise HTTPException(409, "This station cannot make that status change.")
+    db.execute("UPDATE stations SET availability_status = %s WHERE id = %s", (target, station_id))
+    if target != "active":
+        bookings = db.execute(BOOKING_OWNER + """
+            WHERE s.id = %s AND b.status IN ('pending_payment','confirmed') AND sl.starts_at >= now()
+            ORDER BY b.id FOR UPDATE OF b
+        """, (station_id,)).fetchall()
+        for booking in bookings:
+            if booking["status"] == "confirmed":
+                cancel_booking(db, booking, admin["id"], payload.reason)
+            else:
+                db.execute("UPDATE bookings SET status = 'expired' WHERE id = %s", (booking["id"],))
+    audit(db, f"station_{target}", station_id, admin["id"], payload.reason)
+    notify(db, station["operator_id"], f"station:{station_id}:{uuid4()}",
+           f"Your station is {target}. {payload.reason}", f"/operator/stations/{station_id}")
+    db.commit()
+
+
+@router.post("/driver/bookings/{booking_id}/complaint", status_code=201)
+def report_issue(booking_id: UUID, payload: ComplaintInput, driver: Driver, db: Db) -> dict:
+    booking = driver_booking(db, driver["id"], booking_id, lock=True)
+    if booking["status"] != "confirmed" or not booking["starts_at"] <= datetime.now(UTC) < booking["release_eligible_at"]:
+        raise HTTPException(409, "You can report an issue from the slot start until the escrow window closes.")
+    if db.execute("SELECT 1 FROM complaints WHERE booking_id = %s", (booking_id,)).fetchone():
+        raise HTTPException(409, "This booking already has a complaint.")
+    photo = decode_proof(payload.photo) if payload.photo else None
+    complaint = uuid4()
+    db.execute("""
+        INSERT INTO complaints (id, booking_id, category, description, filename, attachment) VALUES (%s,%s,%s,%s,%s,%s)
+    """, (complaint, booking_id, payload.category, payload.description,
+          payload.photo.filename if payload.photo else None, photo))
+    db.execute("INSERT INTO complaint_events (id, complaint_id, actor_id, action) VALUES (%s,%s,%s,'raised')",
+               (uuid4(), complaint, driver["id"]))
+    owner = db.execute(BOOKING_OWNER + " WHERE b.id = %s", (booking_id,)).fetchone()
+    notify(db, owner["operator_id"], f"complaint:{complaint}:raised", "A driver reported a charging issue.", "/operator/complaints")
+    db.commit()
+    return {"id": str(complaint)}
+
+
+COMPLAINT_DETAILS = """
+    SELECT q.id, q.booking_id, q.category, q.description, q.status, q.assigned_to, q.appeal_until, q.filename,
+           q.created_at, b.driver_id, b.snapshot->>'station_name' AS station_name, t.operator_id,
+           split_part(a.display_name, ' ', 1) AS driver_first_name
+    FROM complaints q JOIN bookings b ON b.id = q.booking_id JOIN accounts a ON a.id = b.driver_id
+    JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id
+    JOIN stations t ON t.id = c.station_id
+"""
+COMPLAINT_ACCESS = """
+    AND (%s = 'admin' OR (%s = 'operator' AND t.operator_id = %s) OR (%s = 'driver' AND b.driver_id = %s))
+"""
+
+
+def complaint_access(actor: Row) -> tuple:
+    return actor["role"], actor["role"], actor["id"], actor["role"], actor["id"]
+
+
+@router.get("/complaints")
+def complaints(actor: CurrentAccount, db: Db) -> list[dict]:
+    rows = db.execute(COMPLAINT_DETAILS + " WHERE true " + COMPLAINT_ACCESS + " ORDER BY q.created_at DESC LIMIT 100",
+                      complaint_access(actor)).fetchall()
+    by_complaint = {}
+    for row in rows:
+        row["events"] = []
+        by_complaint[row["id"]] = row
+    if rows:
+        for event in db.execute("""
+            SELECT e.complaint_id, e.action, e.remark, e.created_at, a.role
+            FROM complaint_events e JOIN accounts a ON a.id = e.actor_id
+            WHERE e.complaint_id = ANY(%s) ORDER BY e.created_at, e.id
+        """, (list(by_complaint),)):
+            by_complaint[event["complaint_id"]]["events"].append(event)
+    return rows
+
+
+@router.get("/complaints/{complaint_id}/photo", response_class=Response)
+def complaint_photo(complaint_id: UUID, actor: CurrentAccount, db: Db) -> Response:
+    row = db.execute("""
+        SELECT q.filename, q.attachment FROM complaints q JOIN bookings b ON b.id = q.booking_id
+        JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id JOIN stations t ON t.id = c.station_id
+        WHERE q.id = %s AND q.attachment IS NOT NULL
+    """ + COMPLAINT_ACCESS, (complaint_id, *complaint_access(actor))).fetchone()
+    if not row:
+        raise HTTPException(404, "Photo not found.")
+    return Response(row["attachment"], media_type="application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(row['filename'], safe='')}",
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.post("/complaints/{complaint_id}/decision", status_code=204)
+def decide_complaint(complaint_id: UUID, payload: ComplaintDecision, actor: CurrentAccount, db: Db) -> None:
+    entry = db.execute(COMPLAINT_DETAILS + " WHERE q.id = %s " + COMPLAINT_ACCESS,
+                       (complaint_id, *complaint_access(actor))).fetchone()
+    if not entry:
+        raise HTTPException(404, "Complaint not found.")
+    booking = db.execute(BOOKING_OWNER + " WHERE b.id = %s FOR UPDATE OF b", (entry["booking_id"],)).fetchone()
+    complaint = db.execute("SELECT * FROM complaints WHERE id = %s FOR UPDATE", (complaint_id,)).fetchone()
+    state, assignment, until = complaint["status"], complaint["assigned_to"], complaint["appeal_until"]
+    action, role, now = payload.action, actor["role"], datetime.now(UTC)
+    active = state in ("raised", "under_review")
+    appealable = state == "rejected" and until is not None and now < until and assignment == "operator"
+    if booking["status"] != "confirmed":
+        raise HTTPException(409, "This booking has already been finalized.")
+    if role == "driver" and action == "withdraw" and (active or appealable):
+        state, until = "withdrawn", None
+    elif role == "driver" and action == "escalate" and appealable:
+        state, assignment, until = "under_review", "admin", None
+        notify_admins(db, f"complaint:{complaint_id}:escalated", "A charging complaint was escalated.", "/admin/complaints")
+    elif action == "review" and active and role in ("operator", "admin") and (role == "admin" or assignment == "operator"):
+        if state == "under_review":
+            return
+        state = "under_review"
+    elif action in ("resolve", "reject") and active and role == assignment:
+        if (role == "admin" or action == "reject") and not payload.remark:
+            raise HTTPException(422, "Enter a written remark for this decision.")
+        state = "resolved" if action == "resolve" else "rejected"
+        if action == "resolve":
+            refund_booking(db, booking, payload.remark or "Charging complaint resolved.")
+            db.execute("UPDATE bookings SET status = 'completed', settled_at = now() WHERE id = %s", (booking["id"],))
+        elif role == "operator":
+            hours = db.execute("SELECT escalation_hours FROM platform_settings WHERE id").fetchone()["escalation_hours"]
+            until = now + timedelta(hours=hours)
+    else:
+        raise HTTPException(409, "This action is unavailable for the current complaint status.")
+    event = uuid4()
+    db.execute("UPDATE complaints SET status = %s, assigned_to = %s, appeal_until = %s WHERE id = %s",
+               (state, assignment, until, complaint_id))
+    db.execute("INSERT INTO complaint_events (id, complaint_id, actor_id, action, remark) VALUES (%s,%s,%s,%s,%s)",
+               (event, complaint_id, actor["id"], action, payload.remark or None))
+    for recipient, link in [(booking["driver_id"], f"/driver/bookings/{booking['id']}"),
+                            (booking["operator_id"], "/operator/complaints")]:
+        notify(db, recipient, f"complaint:{event}", f"Complaint updated to {state.replace('_', ' ')}.", link)
+    audit(db, f"complaint_{action}", complaint_id, actor["id"], payload.remark or None)
+    db.commit()
+
+
+def complete_bookings(db: Connection) -> None:
+    candidates = db.execute(BOOKING_OWNER + """
+        WHERE b.status = 'confirmed' AND b.release_eligible_at <= now()
+          AND NOT EXISTS (SELECT 1 FROM complaints q WHERE q.booking_id = b.id
+              AND (q.status IN ('raised','under_review') OR (q.status = 'rejected' AND q.appeal_until > now())))
+        ORDER BY b.release_eligible_at LIMIT 100 FOR UPDATE OF b SKIP LOCKED
+    """).fetchall()
+    for booking in candidates:
+        blocked = db.execute("""
+            SELECT 1 FROM complaints WHERE booking_id = %s AND
+                (status IN ('raised','under_review') OR (status = 'rejected' AND appeal_until > now()))
+        """, (booking["id"],)).fetchone()
+        if blocked:
+            continue
+        db.execute("UPDATE bookings SET status = 'completed', settled_at = now() WHERE id = %s", (booking["id"],))
+        notify(db, booking["operator_id"], f"released:{booking['id']}", "Booking proceeds moved to your redeemable balance.", "/operator/wallet")
+
+
+def booking_reminders(db: Connection) -> None:
+    for row in db.execute("""
+        SELECT b.id, b.driver_id FROM bookings b JOIN booking_slots s ON s.id = b.slot_id
+        WHERE b.status = 'confirmed' AND s.starts_at > now() AND s.starts_at <= now() + interval '1 hour'
+          AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.recipient_id = b.driver_id
+                          AND n.event_key = concat('reminder:', b.id))
+        ORDER BY s.starts_at LIMIT 100
+    """).fetchall():
+        notify(db, row["driver_id"], f"reminder:{row['id']}", "Your charging slot starts in less than an hour.",
+               f"/driver/bookings/{row['id']}")
+
+
+def wallet_totals(db: Connection, operator_id: UUID) -> Row:
+    return db.execute("""
+        WITH income AS (
+            SELECT coalesce(sum(b.amount_paise - b.commission_paise) FILTER (WHERE b.status = 'confirmed' AND r.booking_id IS NULL),0)::bigint AS pending_paise,
+                   coalesce(sum(b.amount_paise - b.commission_paise) FILTER (WHERE b.status = 'completed' AND r.booking_id IS NULL),0)::bigint AS released_paise,
+                   coalesce(sum(b.commission_paise) FILTER (WHERE b.status = 'completed' AND r.booking_id IS NULL),0)::bigint AS commission_paise
+            FROM bookings b JOIN booking_slots sl ON sl.id = b.slot_id JOIN chargers c ON c.id = sl.charger_id
+            JOIN stations s ON s.id = c.station_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
+            WHERE s.operator_id = %s
+        ), payouts AS (
+            SELECT coalesce(sum(amount_paise) FILTER (WHERE status IN ('requested','paid')),0)::bigint AS reserved_paise,
+                   coalesce(sum(amount_paise) FILTER (WHERE status = 'paid'),0)::bigint AS paid_paise
+            FROM withdrawals WHERE operator_id = %s
+        )
+        SELECT income.*, payouts.*, released_paise - reserved_paise AS redeemable_paise FROM income CROSS JOIN payouts
+    """, (operator_id, operator_id)).fetchone()
+
+
+@router.get("/operator/wallet")
+def wallet(operator: Operator, db: Db) -> dict:
+    totals = wallet_totals(db, operator["id"])
+    rows = db.execute("SELECT * FROM withdrawals WHERE operator_id = %s ORDER BY created_at DESC LIMIT 100",
+                      (operator["id"],)).fetchall()
+    minimum = db.execute("SELECT minimum_withdrawal_paise FROM platform_settings WHERE id").fetchone()
+    return {**totals, **minimum, "withdrawals": rows}
+
+
+@router.post("/operator/withdrawals", status_code=201)
+def request_withdrawal(payload: WithdrawalInput, operator: Operator, db: Db) -> dict:
+    owner = operator["id"]
+    profile = db.execute("SELECT account_id FROM operator_profiles WHERE account_id = %s FOR UPDATE", (owner,)).fetchone()
+    if not profile:
+        raise HTTPException(409, "An operator profile is required.")
+    balance = wallet_totals(db, owner)["redeemable_paise"]
+    minimum = db.execute("SELECT minimum_withdrawal_paise FROM platform_settings WHERE id").fetchone()["minimum_withdrawal_paise"]
+    if not minimum <= payload.amount_paise <= balance:
+        raise HTTPException(409, "The amount must meet the minimum and fit your redeemable balance.")
+    request_id = uuid4()
+    db.execute("INSERT INTO withdrawals (id, operator_id, amount_paise, balance_at_request_paise) VALUES (%s,%s,%s,%s)",
+               (request_id, owner, payload.amount_paise, balance))
+    notify_admins(db, f"withdrawal:{request_id}", "A new test withdrawal is ready for review.", "/admin/withdrawals")
+    db.commit()
+    return {"id": str(request_id)}
+
+
+@router.get("/admin/withdrawals")
+def withdrawals(_: Admin, db: Db) -> list[dict]:
+    return db.execute("""
+        SELECT w.*, o.name AS operator_name FROM withdrawals w JOIN operator_profiles o ON o.account_id = w.operator_id
+        ORDER BY (w.status = 'requested') DESC, w.created_at DESC LIMIT 200
+    """).fetchall()
+
+
+@router.post("/admin/withdrawals/{request_id}", status_code=204)
+def decide_withdrawal(request_id: UUID, payload: WithdrawalDecision, admin: Admin, db: Db) -> None:
+    row = db.execute("""
+        UPDATE withdrawals SET status = %s, reason = %s, decided_by = %s, decided_at = now()
+        WHERE id = %s AND status = 'requested' RETURNING operator_id
+    """, (payload.action, payload.reason, admin["id"], request_id)).fetchone()
+    if not row:
+        raise HTTPException(409, "This withdrawal has already been processed or is unavailable.")
+    notify(db, row["operator_id"], f"withdrawal:{request_id}:{payload.action}",
+           f"Your test withdrawal was marked {payload.action}.", "/operator/wallet")
+    audit(db, f"withdrawal_{payload.action}", request_id, admin["id"], payload.reason)
+    db.commit()
+
+
+@router.get("/admin/settings")
+def settings(_: Admin, db: Db) -> PlatformSettings:
+    return PlatformSettings.model_validate(db.execute("SELECT * FROM platform_settings WHERE id").fetchone())
+
+
+@router.put("/admin/settings")
+def update_settings(payload: PlatformSettings, admin: Admin, db: Db) -> PlatformSettings:
+    db.execute("""
+        UPDATE platform_settings SET commission_bps = %(commission_bps)s, hold_minutes = %(hold_minutes)s,
+            escrow_hours = %(escrow_hours)s, advance_days = %(advance_days)s, escalation_hours = %(escalation_hours)s,
+            minimum_withdrawal_paise = %(minimum_withdrawal_paise)s WHERE id
+    """, payload.model_dump())
+    audit(db, "platform_settings_updated", None, admin["id"], data=payload.model_dump())
+    db.commit()
+    return payload
+
+
+@router.get("/admin/audit")
+def audit_log(_: Admin, db: Db) -> list[dict]:
+    return db.execute("""
+        SELECT l.*, a.display_name AS actor FROM audit_log l LEFT JOIN accounts a ON a.id = l.actor_id
+        ORDER BY l.created_at DESC, l.id DESC LIMIT 200
+    """).fetchall()
+
+
+@router.get("/admin/payments")
+def payments(_: Admin, db: Db) -> list[dict]:
+    return db.execute("""
+        SELECT b.id, b.status, b.amount_paise, b.commission_paise, b.confirmed_at, b.cancellation_reason,
+               b.snapshot->>'station_name' AS station_name, t.operator_id, o.name AS operator_name,
+               CASE WHEN r.booking_id IS NOT NULL THEN 'refunded' WHEN b.status = 'completed' THEN 'released'
+                    ELSE 'held' END AS escrow_status, r.created_at AS refunded_at
+        FROM bookings b JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id
+        JOIN stations t ON t.id = c.station_id JOIN operator_profiles o ON o.account_id = t.operator_id
+        LEFT JOIN booking_refunds r ON r.booking_id = b.id
+        WHERE b.confirmed_at IS NOT NULL ORDER BY b.confirmed_at DESC LIMIT 250
+    """).fetchall()

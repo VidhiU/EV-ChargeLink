@@ -1,0 +1,28 @@
+import logging
+from time import sleep
+
+import psycopg
+
+from app.bookings import expire_holds
+from app.database import connect
+from app.operations import booking_reminders, complete_bookings
+from app.verification import run_verification
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+if __name__ == "__main__":
+    logger.info("Booking hold expiry worker started.")
+    while True:
+        try:
+            with connect() as db:
+                expire_holds(db)
+            with connect() as db:
+                complete_bookings(db)
+                booking_reminders(db)
+            with connect() as db:
+                run_verification(db)
+        except psycopg.Error:
+            logger.exception("Could not expire holds. Retrying shortly.")
+        sleep(10)

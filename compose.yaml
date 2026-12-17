@@ -1,0 +1,70 @@
+name: chargelink
+
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: chargelink
+      POSTGRES_PASSWORD: chargelink
+      POSTGRES_DB: chargelink
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U chargelink -d chargelink"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    build: ./apps/api
+    environment: &api-environment
+      DATABASE_URL: postgresql://chargelink:chargelink@db:5432/chargelink
+      APP_ENV: development
+    command: [sh, -c, "python -m app.migrate && python -m app.seed"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ./apps/api
+    environment: *api-environment
+    ports:
+      - "127.0.0.1:${CHARGELINK_API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  worker:
+    build: ./apps/api
+    environment: *api-environment
+    command: [python, -m, app.worker]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ./apps/web
+    environment:
+      API_URL: http://api:8000
+      COOKIE_SECURE: "false"
+      SHOW_DEMO_ACCOUNTS: "true"
+      MAP_TILE_URL: "${CHARGELINK_MAP_TILE_URL:-}"
+    ports:
+      - "127.0.0.1:${CHARGELINK_WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+volumes:
+  postgres-data:
+

@@ -1,0 +1,264 @@
+from hashlib import sha256
+from os import getenv
+from secrets import randbelow
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field, model_validator
+
+from app.auth import Admin, Operator
+from app.database import Connection, Db
+from app.events import audit, notify, notify_admins
+from app.listings import ReviewDecisionInput, TARGET, apply_listing_decision
+from app.operations import BOOKING_OWNER, Remark, cancel_booking
+
+router = APIRouter(tags=["verification"])
+
+
+class VerificationRules(BaseModel):
+    auto_decisions: bool
+    approve_threshold: int = Field(ge=1, le=100)
+    reject_threshold: int = Field(ge=0, le=99)
+    audit_percent: int = Field(ge=0, le=100)
+    prior_approvals: int = Field(ge=1, le=100)
+
+    @model_validator(mode="after")
+    def ordered_thresholds(self):
+        if self.reject_threshold >= self.approve_threshold:
+            raise ValueError("The rejection threshold must be lower than the approval threshold.")
+        return self
+
+
+class AppealInput(BaseModel):
+    reason: Remark
+
+
+class AppealDecision(BaseModel):
+    decision: Literal["approved", "rejected"]
+    reason: Remark
+
+
+VERIFICATION_SOURCE = """
+    SELECT v.*, coalesce(sr.id, cr.id) AS revision_id, t.id AS station_id, t.operator_id,
+           coalesce(sr.approval_status, cr.approval_status) AS approval_status, p.content,
+           (SELECT count(DISTINCT st.id) FROM stations st JOIN station_revisions revisions ON revisions.station_id = st.id
+            WHERE st.operator_id = t.operator_id AND revisions.approval_status = 'approved') AS prior_approvals
+    FROM listing_verifications v
+    LEFT JOIN station_revisions sr ON sr.id = v.station_revision_id
+    LEFT JOIN charger_revisions cr ON cr.id = v.charger_revision_id
+    LEFT JOIN chargers c ON c.id = cr.charger_id
+    JOIN stations t ON t.id = coalesce(sr.station_id, c.station_id)
+    LEFT JOIN submission_proofs p ON p.station_revision_id = sr.id OR p.charger_revision_id = cr.id
+"""
+
+
+def evaluate_fixture(proof: bytes | None) -> tuple[str, int | None, str, str]:
+    if getenv("APP_ENV") != "development":
+        return "error", None, "medium", "A live document verifier has not been configured."
+    if proof == b"CHARGELINK DEMO: PASS":
+        return "pass", 99, "low", "Synthetic pass fixture recognized."
+    if proof == b"CHARGELINK DEMO: FAIL":
+        return "fail", 5, "high", "Synthetic mismatch fixture recognized."
+    return "manual", None, "medium", "This submission needs manual document review."
+
+
+def run_verification(db: Connection) -> None:
+    item = db.execute(VERIFICATION_SOURCE + """
+        WHERE v.outcome = 'pending' ORDER BY v.created_at LIMIT 1 FOR UPDATE OF v SKIP LOCKED
+    """).fetchone()
+    if not item:
+        return
+    rules = db.execute("SELECT * FROM verification_settings WHERE id").fetchone()
+    outcome, confidence, risk, note = evaluate_fixture(item["content"])
+    duplicate = bool(item["content"] and db.execute("""
+        SELECT 1 FROM submission_proofs p
+        LEFT JOIN station_revisions sr ON sr.id = p.station_revision_id
+        LEFT JOIN charger_revisions cr ON cr.id = p.charger_revision_id
+        LEFT JOIN chargers c ON c.id = cr.charger_id JOIN stations s ON s.id = coalesce(sr.station_id, c.station_id)
+        WHERE s.operator_id <> %s AND sha256(p.content) = %s LIMIT 1
+    """, (item["operator_id"], sha256(item["content"]).digest())).fetchone())
+    findings = [note]
+    if duplicate:
+        findings.append("A matching proof belongs to another operator. Manual review is required.")
+    if item["prior_approvals"] < rules["prior_approvals"]:
+        findings.append("This operator has not reached the minimum prior approvals.")
+    eligible = (rules["auto_decisions"] and not duplicate and item["prior_approvals"] >= rules["prior_approvals"]
+                and item["approval_status"] in ("submitted", "resubmitted"))
+    decision = None
+    if eligible and confidence is not None:
+        if outcome == "pass" and confidence >= rules["approve_threshold"]:
+            decision = "approve"
+        if outcome == "fail" and confidence <= rules["reject_threshold"]:
+            decision = "reject"
+    sampled = decision == "approve" and randbelow(100) < rules["audit_percent"]
+    db.execute("""
+        UPDATE listing_verifications SET outcome=%s, confidence=%s, risk=%s, findings=%s, sampled=%s,
+            completed_at=now() WHERE id=%s
+    """, (outcome, confidence, risk, Jsonb(findings), sampled, item["id"]))
+    extra = dict(model=item["model_version"], confidence=confidence, risk=risk, findings=findings, sampled=sampled)
+    audit(db, "verification_finished", item["revision_id"], data=extra, automated=True)
+    if decision:
+        try:
+            apply_listing_decision(db, "station" if item["station_revision_id"] else "charger", item["revision_id"],
+                                   ReviewDecisionInput(action=decision, reason=note), None, verification=extra)
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+    if sampled:
+        notify_admins(db, f"verification:sample:{item['id']}", "A synthetic automatic approval was sampled.", "/admin/verification")
+    if not decision:
+        notify_admins(db, f"verification:manual:{item['id']}", "A listing is ready for manual review.", "/admin/reviews")
+
+
+@router.get("/admin/verification")
+def verification_results(_: Admin, db: Db) -> list[dict]:
+    return db.execute("""
+        SELECT v.id, v.station_revision_id, v.charger_revision_id, coalesce(sr.name, sr2.name) AS station_name,
+               v.outcome, v.confidence, v.risk, v.findings, v.model_version, v.sampled, v.completed_at
+        FROM listing_verifications v LEFT JOIN station_revisions sr ON sr.id=v.station_revision_id
+        LEFT JOIN charger_revisions cr ON cr.id=v.charger_revision_id LEFT JOIN chargers c ON c.id=cr.charger_id
+        LEFT JOIN LATERAL (SELECT name FROM station_revisions WHERE station_id=c.station_id
+            ORDER BY created_at DESC,id DESC LIMIT 1) sr2 ON true
+        ORDER BY v.created_at DESC LIMIT 100
+    """).fetchall()
+
+
+@router.get("/admin/verification/settings")
+def verification_settings(_: Admin, db: Db) -> VerificationRules:
+    return VerificationRules.model_validate(db.execute("SELECT * FROM verification_settings WHERE id").fetchone())
+
+
+@router.put("/admin/verification/settings")
+def update_verification_settings(payload: VerificationRules, admin: Admin, db: Db) -> VerificationRules:
+    db.execute("""
+        UPDATE verification_settings SET auto_decisions=%(auto_decisions)s, approve_threshold=%(approve_threshold)s,
+        reject_threshold=%(reject_threshold)s, audit_percent=%(audit_percent)s, prior_approvals=%(prior_approvals)s WHERE id
+    """, payload.model_dump())
+    audit(db, "verification_settings_updated", None, admin["id"], data=payload.model_dump())
+    db.commit()
+    return payload
+
+
+REJECTIONS = """
+    SELECT d.id, d.reason, d.created_at, d.station_revision_id, d.charger_revision_id,
+           coalesce(sr.name, concat(cr.connector_type,' charger')) AS name,
+           coalesce(sr.approval_status, cr.approval_status) AS current_status, t.operator_id,
+           t.id AS station_id, c.id AS charger_id, a.status AS appeal_status, a.id AS appeal_id,
+           a.reason AS appeal_reason, a.decision_reason
+    FROM approval_decisions d LEFT JOIN station_revisions sr ON sr.id=d.station_revision_id
+    LEFT JOIN charger_revisions cr ON cr.id=d.charger_revision_id LEFT JOIN chargers c ON c.id=cr.charger_id
+    JOIN stations t ON t.id=coalesce(sr.station_id,c.station_id)
+    LEFT JOIN listing_appeals a ON a.decision_id=d.id WHERE d.decision='rejected'
+"""
+
+LATEST_REJECTION = """
+    AND NOT EXISTS (SELECT 1 FROM approval_decisions recent WHERE recent.decision = 'rejected'
+        AND (recent.station_revision_id = d.station_revision_id OR recent.charger_revision_id = d.charger_revision_id)
+        AND (recent.created_at, recent.id) > (d.created_at, d.id))
+"""
+
+
+@router.get("/operator/appeals")
+def operator_appeals(operator: Operator, db: Db) -> list[dict]:
+    return db.execute(REJECTIONS + " AND t.operator_id=%s " + LATEST_REJECTION +
+                      " ORDER BY d.created_at DESC LIMIT 100", (operator["id"],)).fetchall()
+
+
+@router.post("/operator/appeals/{decision_id}", status_code=201)
+def request_appeal(decision_id: UUID, payload: AppealInput, operator: Operator, db: Db) -> dict:
+    decision = db.execute(REJECTIONS + " AND d.id=%s AND t.operator_id=%s " + LATEST_REJECTION,
+                          (decision_id, operator["id"])).fetchone()
+    if decision is None or decision["current_status"] != "rejected":
+        raise HTTPException(409, "Only the latest rejection can be appealed.")
+    table = "SELECT id FROM stations WHERE id=%s FOR UPDATE" if decision["station_revision_id"] else "SELECT id FROM chargers WHERE id=%s FOR UPDATE"
+    db.execute(table, (decision["station_id"] if decision["station_revision_id"] else decision["charger_id"],)).fetchone()
+    newer = db.execute("""
+        SELECT 1 FROM station_revisions x JOIN station_revisions y ON x.station_id=y.station_id
+        WHERE y.id=%s AND (x.created_at,x.id)>(y.created_at,y.id)
+        UNION ALL
+        SELECT 1 FROM charger_revisions x JOIN charger_revisions y ON x.charger_id=y.charger_id
+        WHERE y.id=%s AND (x.created_at,x.id)>(y.created_at,y.id)
+    """, (decision["station_revision_id"], decision["charger_revision_id"])).fetchone()
+    if newer:
+        raise HTTPException(409, "Review the newer submission for this listing.")
+    appeal = uuid4()
+    row = db.execute("""
+        INSERT INTO listing_appeals (id,decision_id,operator_id,reason) VALUES (%s,%s,%s,%s)
+        ON CONFLICT (decision_id) DO NOTHING RETURNING id
+    """, (appeal, decision_id, operator["id"], payload.reason)).fetchone()
+    if not row:
+        raise HTTPException(409, "This rejection already has an appeal.")
+    audit(db, "listing_appeal_requested", appeal, operator["id"], payload.reason)
+    notify_admins(db, f"appeal:{appeal}", "An operator requested a manual appeal.", "/admin/appeals")
+    db.commit()
+    return {"id": str(appeal)}
+
+
+@router.get("/admin/appeals")
+def admin_appeals(_: Admin, db: Db) -> list[dict]:
+    return db.execute(REJECTIONS + " AND a.id IS NOT NULL ORDER BY (a.status='requested') DESC,a.created_at DESC LIMIT 100").fetchall()
+
+
+@router.post("/admin/appeals/{appeal_id}", status_code=204)
+def decide_appeal(appeal_id: UUID, payload: AppealDecision, admin: Admin, db: Db) -> None:
+    row = db.execute(REJECTIONS + " AND a.id=%s", (appeal_id,)).fetchone()
+    if not row or row["appeal_status"] != "requested":
+        raise HTTPException(409, "This appeal is unavailable or has already been decided.")
+    changed = db.execute("""
+        UPDATE listing_appeals SET status=%s, decision_reason=%s, reviewer_id=%s, decided_at=now()
+        WHERE id=%s AND status='requested' RETURNING id
+    """, (payload.decision, payload.reason, admin["id"], appeal_id)).fetchone()
+    if not changed:
+        raise HTTPException(409, "This appeal has already been decided.")
+    if payload.decision == "approved":
+        target = "station" if row["station_revision_id"] else "charger"
+        apply_listing_decision(db, target, row["station_revision_id"] or row["charger_revision_id"],
+                               ReviewDecisionInput(action="approve", reason=payload.reason), admin["id"], appeal=True)
+    audit(db, f"listing_appeal_{payload.decision}", appeal_id, admin["id"], payload.reason)
+    notify(db, row["operator_id"], f"appeal:{appeal_id}:{payload.decision}",
+           f"Your listing appeal was {payload.decision}. {payload.reason}", "/operator/appeals")
+    db.commit()
+
+
+@router.post("/admin/approvals/{target}/{revision_id}/revoke", status_code=204)
+def revoke_approval(target: TARGET, revision_id: UUID, payload: AppealInput, admin: Admin, db: Db) -> None:
+    if target == "station":
+        row = db.execute("""
+            SELECT s.id AS listing_id, s.id AS station_id, s.operator_id FROM stations s
+            JOIN station_revisions r ON r.station_id=s.id AND r.is_published
+            WHERE r.id=%s AND s.availability_status <> 'closed' FOR UPDATE OF s
+        """, (revision_id,)).fetchone()
+    else:
+        row = db.execute("""
+            SELECT c.id AS listing_id, s.id AS station_id, s.operator_id FROM chargers c
+            JOIN stations s ON s.id=c.station_id JOIN charger_revisions r ON r.charger_id=c.id AND r.is_published
+            WHERE r.id=%s AND s.availability_status <> 'closed' FOR UPDATE OF s,c
+        """, (revision_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Published approval not found.")
+    if target == "station":
+        db.execute("UPDATE stations SET availability_status='suspended' WHERE id=%s", (row["listing_id"],))
+        db.execute("UPDATE station_revisions SET is_published=false WHERE id=%s", (revision_id,))
+    else:
+        db.execute("UPDATE chargers SET availability_status='suspended' WHERE id=%s", (row["listing_id"],))
+        db.execute("UPDATE charger_revisions SET is_published=false WHERE id=%s", (revision_id,))
+    bookings = db.execute(BOOKING_OWNER + """
+        WHERE s.id=%s AND (%s='station' OR c.id=%s) AND b.status IN ('pending_payment','confirmed') AND sl.starts_at >= now()
+        ORDER BY b.id FOR UPDATE OF b
+    """, (row["station_id"], target, row["listing_id"])).fetchall()
+    for booking in bookings:
+        if booking["status"] == "confirmed":
+            cancel_booking(db, booking, admin["id"], payload.reason)
+        else:
+            db.execute("UPDATE bookings SET status='expired' WHERE id=%s", (booking["id"],))
+    db.execute("""
+        INSERT INTO approval_decisions (id,station_revision_id,charger_revision_id,actor_type,admin_id,decision,reason)
+        VALUES (%s,%s,%s,'admin',%s,'revoked',%s)
+    """, (uuid4(), revision_id if target == "station" else None, revision_id if target == "charger" else None,
+          admin["id"], payload.reason))
+    audit(db, "listing_approval_revoked", revision_id, admin["id"], payload.reason)
+    notify(db, row["operator_id"], f"approval:revoked:{uuid4()}", f"Listing approval was revoked. {payload.reason}",
+           f"/operator/stations/{row['station_id']}")
+    db.commit()

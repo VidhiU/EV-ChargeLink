@@ -1,0 +1,100 @@
+import Image from "next/image";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { api, requireWorkspace } from "@/lib/api";
+import { amenities, demoStationId, query, rupees } from "@/lib/booking-ui";
+import type { Schema, Vehicle } from "@/lib/contracts";
+import { WorkspaceHeader } from "../workspace-header";
+import { StationMap } from "./station-map";
+
+export default async function DriverDiscovery({ searchParams }: {
+  searchParams: Promise<{ place?: string; vehicle?: string; compatible?: string; charger_type?: string;
+    station_type?: string; minimum_kw?: string; maximum_kw?: string; minimum_rating?: string; facility?: string; available_today?: string }>;
+}) {
+  const { account, token } = await requireWorkspace("driver");
+  const filters = await searchParams;
+  const vehicles = await api<Vehicle[]>("/api/v1/driver/vehicles", {}, token);
+  if (vehicles.length === 0) redirect("/driver/profile");
+  const selected = vehicles.find((vehicle) => vehicle.id === filters.vehicle) ?? vehicles[0];
+  const stations = await api<Schema["PublicStation"][]>(`/api/v1/driver/stations${query({
+    place: filters.place, vehicle_id: selected.id, compatible: filters.compatible === "false" ? "false" : undefined,
+    charger_type: filters.charger_type === "AC" || filters.charger_type === "DC" ? filters.charger_type : undefined,
+    station_type: filters.station_type, minimum_kw: filters.minimum_kw, maximum_kw: filters.maximum_kw,
+    minimum_rating: filters.minimum_rating, facility: filters.facility, available_today: filters.available_today,
+  })}`, {}, token);
+  const stationHref = (id: string) => `/driver/stations/${id}${query({ vehicle: selected.id })}`;
+  const pins = stations.map((station) => ({
+    ...station, href: stationHref(station.id),
+    label: `${rupees(Math.min(...station.chargers.map((charger) => charger.price_per_hour_paise)))}/h`,
+  }));
+
+  return (
+    <>
+      <WorkspaceHeader account={account} active="/driver" vehicle={selected} />
+      <main className="discovery-layout">
+        <section className="discovery-sidebar" aria-labelledby="discovery-title">
+          <h1 className="sr-only" id="discovery-title">Find charging stations</h1>
+          <form className="filter-form" aria-label="Filter charging stations">
+            <label className="sr-only" htmlFor="place">Search by place</label>
+            <div className="search-row">
+              <input className="field search-field" id="place" name="place" type="search" defaultValue={filters.place} placeholder="Search by place or area" />
+              <button className="green-button" type="submit">Search</button>
+            </div>
+            <details className="discovery-filters-more" open={Boolean(filters.station_type || filters.minimum_kw ||
+              filters.maximum_kw || filters.minimum_rating || filters.facility || filters.available_today) || undefined}>
+              <summary>More filters</summary>
+              <div className="form-grid">
+                <label className="field-label">Station type<select className="field" name="station_type" defaultValue={filters.station_type ?? ""}>
+                  <option value="">All types</option><option value="authorized">Authorized</option><option value="private">Private host</option>
+                </select></label>
+                <label className="field-label">Facility<select className="field" name="facility" defaultValue={filters.facility ?? ""}>
+                  <option value="">Any facility</option>{amenities.map((item) => <option key={item}>{item}</option>)}
+                </select></label>
+                <label className="field-label">Min kW<input className="field" name="minimum_kw" type="number" min="0" step=".01" defaultValue={filters.minimum_kw} /></label>
+                <label className="field-label">Max kW<input className="field" name="maximum_kw" type="number" min=".01" step=".01" defaultValue={filters.maximum_kw} /></label>
+                <label className="field-label">Rating<select className="field" name="minimum_rating" defaultValue={filters.minimum_rating ?? ""}>
+                  <option value="">Any rating</option><option value="3">3 and up</option><option value="4">4 and up</option><option value="5">5</option>
+                </select></label>
+                <label className="checkbox-label"><input type="checkbox" name="available_today" value="true" defaultChecked={filters.available_today === "true"} /> Available today</label>
+              </div>
+              <button className="outline-button" type="submit">Apply filters</button>
+            </details>
+            <div className="discovery-filters">
+              <label className="sr-only" htmlFor="discovery-vehicle">Vehicle</label>
+              <select className="field" id="discovery-vehicle" name="vehicle" defaultValue={selected.id}>
+                {vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.make} {vehicle.model} · {vehicle.connector_type}</option>)}
+              </select>
+              <label className="sr-only" htmlFor="compatible">Compatibility</label>
+              <select className="field green-filter" id="compatible" name="compatible" defaultValue={filters.compatible === "false" ? "false" : "true"}>
+                <option value="true">{selected.connector_type} matched</option><option value="false">All connectors</option>
+              </select>
+              <label className="sr-only" htmlFor="charger-type">Charger type</label>
+              <select className="field" id="charger-type" name="charger_type" defaultValue={filters.charger_type ?? ""}>
+                <option value="">AC and DC</option><option value="DC">DC fast</option><option value="AC">AC</option>
+              </select>
+            </div>
+          </form>
+          <p className="discovery-count"><span aria-hidden="true" className="status-dot" /> {stations.length} charging {stations.length === 1 ? "station" : "stations"}</p>
+          <ul className="discovery-results">
+            {stations.map((station) => (
+              <li className="surface discovery-card" key={station.id}>
+                <span className="badge green">{station.station_type === "private" ? "Private host" : "Authorized station"}</span>
+                <h2><Link href={stationHref(station.id)}>{station.name}</Link></h2>
+                <p className="muted">{station.location}</p>
+                {station.rating != null && <p className="muted">★ {station.rating.toFixed(1)} ({station.review_count})</p>}
+                {station.id === demoStationId && <Image className="listing-photo" src="/design/discovery-station.jpg" width={512} height={279} alt="Covered EV chargers at the sample station" />}
+                <div className="discovery-spec">
+                  <div><small>Compatible bays shown</small><strong>{station.chargers.length}</strong></div>
+                  <div><small>Hourly rate from</small><strong>{rupees(Math.min(...station.chargers.map((charger) => charger.price_per_hour_paise)))}</strong></div>
+                </div>
+                <Link className="green-button" href={stationHref(station.id)}>View station &amp; slots</Link>
+              </li>
+            ))}
+          </ul>
+          {!stations.length && <p className="muted empty-message">No charging stations match these filters.</p>}
+        </section>
+        <StationMap pins={pins} locate tileUrl={process.env.MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png"} />
+      </main>
+    </>
+  );
+}

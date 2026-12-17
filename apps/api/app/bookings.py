@@ -1,0 +1,439 @@
+from collections import defaultdict
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import AwareDatetime, BaseModel
+from psycopg.types.json import Jsonb
+
+from app.auth import Driver, Operator, require_development
+from app.database import Connection, Db, Row
+from app.events import notify
+from app.listings import owned_station
+
+
+router = APIRouter(tags=["bookings"])
+IST = ZoneInfo("Asia/Kolkata")
+HOUR = timedelta(hours=1)
+OCCUPIED_STATES = ("pending_payment", "confirmed", "completed")
+
+
+class PublicCharger(BaseModel):
+    id: UUID
+    charger_type: str
+    connector_type: str
+    power_kw: float
+    price_per_hour_paise: int
+
+
+class PublicStation(BaseModel):
+    id: UUID
+    name: str
+    station_type: str
+    location: str
+    latitude: float
+    longitude: float
+    facilities: list[str]
+    chargers: list[PublicCharger]
+    rating: float | None = None
+    review_count: int = 0
+
+
+class SlotView(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    status: Literal["available", "held", "booked", "past"]
+
+
+class HoldInput(BaseModel):
+    charger_id: UUID
+    vehicle_id: UUID
+    starts_at: AwareDatetime
+    request_id: UUID
+
+
+class BookingView(BaseModel):
+    id: UUID
+    status: str
+    station_name: str
+    station_location: str
+    charger_type: str
+    connector_type: str
+    power_kw: float
+    vehicle: str
+    vehicle_registration: str
+    starts_at: datetime
+    ends_at: datetime
+    hold_expires_at: datetime
+    amount_paise: int
+    payment_status: str
+    latitude: float | None = None
+    longitude: float | None = None
+    refund_paise: int | None = None
+    cancellation_reason: str | None = None
+    can_report_issue: bool = False
+
+
+class OperatorBookingView(BookingView):
+    driver_first_name: str
+    driver_phone_masked: str
+    operator_share_paise: int
+
+
+class TestPaymentInput(BaseModel):
+    result: Literal["success", "decline"]
+    request_id: UUID
+
+
+class TestPaymentView(BaseModel):
+    attempt_status: Literal["captured", "declined"]
+    booking: BookingView
+
+
+def vehicle_for(db: Connection, driver_id: UUID, vehicle_id: UUID | None = None) -> Row:
+    vehicle = db.execute("""
+        SELECT * FROM vehicles WHERE driver_id = %s AND archived_at IS NULL AND (%s::uuid IS NULL OR id = %s)
+        ORDER BY is_default DESC, created_at, id LIMIT 1
+    """, (driver_id, vehicle_id, vehicle_id)).fetchone()
+    if vehicle is None:
+        if vehicle_id is not None:
+            raise HTTPException(404, "Vehicle not found.")
+        raise HTTPException(409, "Add a vehicle to start finding chargers.")
+    return vehicle
+
+
+PUBLIC_CATALOG = """
+    SELECT s.id AS station_id, sr.name, sr.station_type, sr.address, sr.public_area, sr.latitude, sr.longitude,
+           sr.facilities, c.id AS charger_id, cr.charger_type, cr.connector_type, cr.power_kw, cr.price_per_hour_paise,
+           rv.rating, rv.review_count
+    FROM stations s JOIN station_revisions sr ON sr.station_id = s.id AND sr.is_published
+    JOIN chargers c ON c.station_id = s.id JOIN charger_revisions cr ON cr.charger_id = c.id AND cr.is_published
+    LEFT JOIN LATERAL (
+        SELECT avg(rating) AS rating, count(*) AS review_count FROM station_reviews WHERE station_id = s.id AND removed_at IS NULL
+    ) rv ON true
+    WHERE s.archived_at IS NULL AND s.availability_status = 'active'
+      AND c.archived_at IS NULL AND c.availability_status = 'active'
+"""
+
+
+def public_location(station: Row) -> str:
+    if station["station_type"] == "private":
+        return station["public_area"] or "Private location"
+    return station["address"]
+
+
+def catalog_result(rows) -> list[PublicStation]:
+    stations = {}
+    for row in rows:
+        station_id = row["station_id"]
+        if station_id not in stations:
+            precision = 2 if row["station_type"] == "private" else 6
+            stations[station_id] = PublicStation(
+                id=station_id, name=row["name"], station_type=row["station_type"], location=public_location(row),
+                latitude=float(round(row["latitude"], precision)), longitude=float(round(row["longitude"], precision)),
+                facilities=row["facilities"], chargers=[], rating=row["rating"], review_count=row["review_count"],
+            )
+        stations[station_id].chargers.append(PublicCharger(
+            id=row["charger_id"], charger_type=row["charger_type"], connector_type=row["connector_type"],
+            power_kw=float(row["power_kw"]), price_per_hour_paise=row["price_per_hour_paise"],
+        ))
+    return list(stations.values())
+
+
+@router.get("/driver/stations")
+def discover_stations(
+    driver: Driver, db: Db, vehicle_id: UUID | None = None,
+    place: Annotated[str, Query(max_length=120)] = "", compatible: bool = True,
+    charger_type: Literal["AC", "DC"] | None = None,
+    station_type: Literal["private", "authorized"] | None = None,
+    minimum_kw: Annotated[float | None, Query(ge=0)] = None,
+    maximum_kw: Annotated[float | None, Query(gt=0)] = None,
+    minimum_rating: Annotated[float | None, Query(ge=1, le=5)] = None,
+    facility: Annotated[str | None, Query(max_length=120)] = None,
+    available_today: bool = False,
+) -> list[PublicStation]:
+    if minimum_kw is not None and maximum_kw is not None and minimum_kw > maximum_kw:
+        raise HTTPException(422, "Minimum power must be less than maximum power.")
+    vehicle = vehicle_for(db, driver["id"], vehicle_id)
+    rows = db.execute(PUBLIC_CATALOG + """
+        AND (NOT %s OR cr.connector_type = %s)
+        AND (%s::text IS NULL OR cr.charger_type = %s)
+        AND (%s::text IS NULL OR sr.station_type = %s)
+        AND (%s::numeric IS NULL OR cr.power_kw >= %s)
+        AND (%s::numeric IS NULL OR cr.power_kw <= %s)
+        AND (%s::numeric IS NULL OR rv.rating >= %s)
+        AND (%s::text IS NULL OR sr.facilities ? %s)
+        AND strpos(lower(concat_ws(' ', sr.name, sr.public_area,
+                         CASE WHEN sr.station_type = 'authorized' THEN sr.address END)), lower(%s)) > 0
+        ORDER BY sr.name, c.id
+    """, (compatible, vehicle["connector_type"], charger_type, charger_type, station_type, station_type,
+          minimum_kw, minimum_kw, maximum_kw, maximum_kw, minimum_rating, minimum_rating,
+          facility, facility, place.strip())).fetchall()
+    if available_today:
+        now = datetime.now(UTC)
+        slots = slots_by_charger(db, [row["charger_id"] for row in rows], now.astimezone(IST).date(), now)
+        rows = [row for row in rows if any(slot.status == "available" for slot in slots[row["charger_id"]])]
+    return catalog_result(rows)
+
+
+@router.get("/driver/stations/{station_id}")
+def station_details(station_id: UUID, driver: Driver, db: Db) -> PublicStation:
+    vehicle_for(db, driver["id"])
+    stations = catalog_result(db.execute(PUBLIC_CATALOG + " AND s.id = %s ORDER BY c.id", (station_id,)))
+    if not stations:
+        raise HTTPException(404, "Station not found.")
+    return stations[0]
+
+
+def check_window(day: date, now: datetime, days: int) -> None:
+    today = now.astimezone(IST).date()
+    if not today <= day <= today + timedelta(days=days):
+        raise HTTPException(422, f"Choose today or a date within the next {days} days (IST).")
+
+
+@router.get("/driver/booking-policy")
+def booking_policy(_: Driver, db: Db) -> dict[str, int]:
+    return db.execute("SELECT advance_days, hold_minutes FROM platform_settings WHERE id").fetchone()
+
+
+def opening_slots(hours: list[Row], day: date):
+    midnight = datetime.combine(day, time.min, IST)
+    for hour in range(24):
+        starts = midnight + hour * HOUR
+        ends = starts + HOUR
+        if any(
+            interval["weekday"] == day.weekday()
+            and datetime.combine(day, interval["opens_at"], IST) <= starts
+            and ends <= (datetime.combine(day, interval["closes_at"], IST) if interval["closes_at"] is not None
+                         else midnight + timedelta(days=1))
+            for interval in hours
+        ):
+            yield starts
+
+
+def slots_by_charger(db: Connection, charger_ids: list[UUID], day: date, now: datetime) -> dict[UUID, list[SlotView]]:
+    if not charger_ids:
+        return {}
+    hours = defaultdict(list)
+    for interval in db.execute("""
+        SELECT * FROM charger_operating_hours WHERE charger_id = ANY(%s) AND weekday = %s
+    """, (charger_ids, day.weekday())):
+        hours[interval["charger_id"]].append(interval)
+    day_start = datetime.combine(day, time.min, IST)
+    occupied = {
+        (row["charger_id"], row["starts_at"]): "held" if row["status"] == "pending_payment" else "booked"
+        for row in db.execute("""
+            SELECT s.charger_id, s.starts_at, b.status FROM booking_slots s JOIN bookings b ON b.slot_id = s.id
+            WHERE s.charger_id = ANY(%s) AND s.starts_at >= %s AND s.starts_at < %s
+              AND (b.status IN ('confirmed', 'completed') OR (b.status = 'pending_payment' AND b.hold_expires_at > %s))
+        """, (charger_ids, day_start, day_start + timedelta(days=1), now))
+    }
+    return {
+        charger_id: [
+            SlotView(starts_at=starts, ends_at=starts + HOUR, status=occupied.get(
+                (charger_id, starts), "past" if starts <= now else "available"
+            )) for starts in sorted(set(opening_slots(hours[charger_id], day)) |
+                                    {start for bay, start in occupied if bay == charger_id})
+        ]
+        for charger_id in charger_ids
+    }
+
+
+@router.get("/driver/chargers/{charger_id}/slots")
+def driver_slots(charger_id: UUID, day: date, driver: Driver, db: Db) -> list[SlotView]:
+    vehicle_for(db, driver["id"])
+    if db.execute(PUBLIC_CATALOG + " AND c.id = %s", (charger_id,)).fetchone() is None:
+        raise HTTPException(404, "Charger not found.")
+    now = datetime.now(UTC)
+    check_window(day, now, booking_policy(driver, db)["advance_days"])
+    return slots_by_charger(db, [charger_id], day, now)[charger_id]
+
+
+@router.get("/operator/stations/{station_id}/availability")
+def operator_availability(station_id: UUID, day: date, operator: Operator, db: Db) -> dict[UUID, list[SlotView]]:
+    owned_station(db, operator["id"], station_id)
+    charger_ids = [row["id"] for row in db.execute("""
+        SELECT id FROM chargers WHERE station_id = %s AND archived_at IS NULL
+    """, (station_id,))]
+    return slots_by_charger(db, charger_ids, day, datetime.now(UTC))
+
+
+def booking_view(booking: Row, *, operator: bool = False) -> BookingView:
+    state = booking["status"]
+    if state == "pending_payment" and booking["hold_expires_at"] <= datetime.now(UTC):
+        state = "expired"
+    data = booking["snapshot"]
+    reveal = operator or data["station_type"] == "authorized" or booking["confirmed_at"] is not None
+    refund = booking.get("refund_paise")
+    return BookingView(
+        id=booking["id"], status=state, station_name=data["station_name"],
+        station_location=data["address"] if reveal else data["public_location"],
+        charger_type=data["charger_type"], connector_type=data["connector_type"], power_kw=data["power_kw"],
+        vehicle=data["vehicle"], vehicle_registration=data["vehicle_registration"],
+        starts_at=booking["starts_at"], ends_at=booking["starts_at"] + HOUR, hold_expires_at=booking["hold_expires_at"],
+        amount_paise=booking["amount_paise"],
+        payment_status="refunded" if refund else "test_paid" if booking["confirmed_at"] else "unpaid",
+        refund_paise=refund, cancellation_reason=booking.get("cancellation_reason"),
+        can_report_issue=state == "confirmed" and booking["starts_at"] <= datetime.now(UTC) < booking["release_eligible_at"],
+        latitude=data["latitude"] if reveal else None, longitude=data["longitude"] if reveal else None,
+    )
+
+
+BOOKING_DETAILS = """
+    SELECT b.*, s.starts_at, s.charger_id, r.amount_paise AS refund_paise
+    FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
+"""
+
+
+@router.post("/driver/bookings", status_code=201)
+def hold_slot(payload: HoldInput, driver: Driver, db: Db) -> BookingView:
+    driver_id = driver["id"]
+    db.execute("SELECT id FROM accounts WHERE id = %s FOR UPDATE", (driver_id,))
+    prior = db.execute(BOOKING_DETAILS + " WHERE b.driver_id = %s AND b.request_id = %s",
+                       (driver_id, payload.request_id)).fetchone()
+    if prior:
+        if (prior["charger_id"], prior["starts_at"], prior["vehicle_id"]) != (
+            payload.charger_id, payload.starts_at, payload.vehicle_id
+        ):
+            raise HTTPException(409, "This checkout request was already used for another slot.")
+        return booking_view(prior)
+    vehicle = vehicle_for(db, driver_id, payload.vehicle_id)
+    db.execute("""
+        SELECT s.id FROM stations s JOIN chargers c ON c.station_id = s.id WHERE c.id = %s FOR SHARE OF s, c
+    """, (payload.charger_id,)).fetchone()
+    listing = db.execute(PUBLIC_CATALOG + " AND c.id = %s", (payload.charger_id,)).fetchone()
+    if listing is None:
+        raise HTTPException(404, "Charger not found.")
+    if listing["connector_type"] != vehicle["connector_type"]:
+        raise HTTPException(422, "This charger is incompatible with your selected vehicle.")
+    starts_at = payload.starts_at.astimezone(IST)
+    now = datetime.now(UTC)
+    config = db.execute("SELECT * FROM platform_settings WHERE id").fetchone()
+    check_window(starts_at.date(), now, config["advance_days"])
+    hours = db.execute("SELECT * FROM charger_operating_hours WHERE charger_id = %s AND weekday = %s",
+                       (payload.charger_id, starts_at.weekday())).fetchall()
+    if starts_at <= now or starts_at not in opening_slots(hours, starts_at.date()):
+        raise HTTPException(422, "Choose a future one-hour slot within operating hours.")
+    db.execute("""
+        INSERT INTO booking_slots (id, charger_id, starts_at) VALUES (%s, %s, %s)
+        ON CONFLICT (charger_id, starts_at) DO NOTHING
+    """, (uuid4(), payload.charger_id, starts_at))
+    slot = db.execute("SELECT id FROM booking_slots WHERE charger_id = %s AND starts_at = %s FOR UPDATE",
+                      (payload.charger_id, starts_at)).fetchone()
+    now = datetime.now(UTC)
+    if starts_at <= now:
+        raise HTTPException(409, "This slot has already started.")
+    db.execute("""
+        UPDATE bookings SET status = 'expired' WHERE slot_id = %s AND status = 'pending_payment'
+        AND hold_expires_at <= %s
+    """, (slot["id"], now))
+    if db.execute("SELECT 1 FROM bookings WHERE slot_id = %s AND status = ANY(%s) LIMIT 1",
+                  (slot["id"], list(OCCUPIED_STATES))).fetchone():
+        raise HTTPException(409, "This slot is already held or booked.")
+    amount = listing["price_per_hour_paise"]
+    snapshot = Jsonb({
+        "station_name": listing["name"], "station_type": listing["station_type"],
+        "public_location": public_location(listing), "address": listing["address"],
+        "latitude": float(listing["latitude"]), "longitude": float(listing["longitude"]),
+        "charger_type": listing["charger_type"], "connector_type": listing["connector_type"],
+        "power_kw": float(listing["power_kw"]), "vehicle": f"{vehicle['make']} {vehicle['model']}",
+        "vehicle_registration": vehicle["registration_number"],
+    })
+    booking = db.execute("""
+        INSERT INTO bookings (id, slot_id, driver_id, vehicle_id, request_id, amount_paise, commission_paise,
+                              hold_expires_at, release_eligible_at, snapshot)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *
+    """, (uuid4(), slot["id"], driver_id, vehicle["id"], payload.request_id, amount,
+          (amount * config["commission_bps"] + 5000) // 10000,
+          min(now + timedelta(minutes=config["hold_minutes"]), starts_at),
+          starts_at + timedelta(hours=1 + config["escrow_hours"]), snapshot)).fetchone()
+    notify(db, driver_id, f"hold:{booking['id']}", "Your charging slot is held while you complete checkout.",
+           f"/driver/bookings/{booking['id']}")
+    db.commit()
+    return booking_view({**booking, "starts_at": starts_at})
+
+
+def driver_booking(db: Connection, driver_id: UUID, booking_id: UUID, *, lock: bool = False) -> Row:
+    query = BOOKING_DETAILS + " WHERE b.id = %s AND b.driver_id = %s"
+    row = db.execute(query + (" FOR UPDATE OF b" if lock else ""), (booking_id, driver_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Booking not found.")
+    return row
+
+
+@router.get("/driver/bookings/{booking_id}")
+def get_booking(booking_id: UUID, driver: Driver, db: Db) -> BookingView:
+    return booking_view(driver_booking(db, driver["id"], booking_id))
+
+
+@router.get("/driver/bookings")
+def get_driver_bookings(driver: Driver, db: Db) -> list[BookingView]:
+    return [booking_view(row) for row in db.execute(
+        BOOKING_DETAILS + " WHERE b.driver_id = %s ORDER BY s.starts_at DESC, b.created_at DESC LIMIT 100",
+        (driver["id"],))]
+
+
+@router.post("/driver/bookings/{booking_id}/test-payment")
+def pay_booking(booking_id: UUID, payload: TestPaymentInput, driver: Driver, db: Db) -> TestPaymentView:
+    require_development()
+    booking = driver_booking(db, driver["id"], booking_id, lock=True)
+    attempt = db.execute("SELECT status FROM payment_attempts WHERE booking_id = %s AND request_id = %s",
+                         (booking_id, payload.request_id)).fetchone()
+    if attempt is not None:
+        return TestPaymentView(attempt_status=attempt["status"], booking=booking_view(booking))
+    if booking["confirmed_at"] is not None:
+        return TestPaymentView(attempt_status="captured", booking=booking_view(booking))
+    now = datetime.now(UTC)
+    if booking["status"] != "pending_payment" or booking["hold_expires_at"] <= now:
+        if booking["status"] == "pending_payment":
+            db.execute("UPDATE bookings SET status = 'expired' WHERE id = %s", (booking_id,))
+            db.commit()
+        raise HTTPException(409, "The hold has expired. Choose another available slot.")
+    status = "captured" if payload.result == "success" else "declined"
+    db.execute("""
+        INSERT INTO payment_attempts (id, booking_id, request_id, status, amount_paise)
+        VALUES (%s, %s, %s, %s, %s)
+    """, (uuid4(), booking_id, payload.request_id, status, booking["amount_paise"]))
+    if status == "captured":
+        db.execute("UPDATE bookings SET status = 'confirmed', confirmed_at = %s WHERE id = %s", (now, booking_id))
+        booking.update(status="confirmed", confirmed_at=now)
+        operator = db.execute("""
+            SELECT s.operator_id FROM chargers c JOIN stations s ON s.id = c.station_id WHERE c.id = %s
+        """, (booking["charger_id"],)).fetchone()
+        notify(db, driver["id"], f"confirmed:{booking_id}", "Your charging reservation is confirmed.",
+               f"/driver/bookings/{booking_id}")
+        notify(db, operator["operator_id"], f"confirmed:{booking_id}", "A driver confirmed a new reservation.", "/operator/bookings")
+    db.commit()
+    return TestPaymentView(attempt_status=status, booking=booking_view(booking))
+
+
+@router.get("/operator/bookings")
+def get_operator_bookings(operator: Operator, db: Db) -> list[OperatorBookingView]:
+    rows = db.execute("""
+        SELECT b.*, s.starts_at, a.display_name, a.phone, r.amount_paise AS refund_paise
+        FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
+        JOIN chargers c ON c.id = s.charger_id JOIN stations t ON t.id = c.station_id
+        JOIN accounts a ON a.id = b.driver_id
+        WHERE t.operator_id = %s AND b.confirmed_at IS NOT NULL ORDER BY s.starts_at DESC LIMIT 100
+    """, (operator["id"],))
+    return [
+        OperatorBookingView(
+            **booking_view(row, operator=True).model_dump(),
+            driver_first_name=(row["display_name"].split() or ["Driver"])[0],
+            driver_phone_masked=f"•••• {row['phone'][-4:]}" if row["phone"] else "—",
+            operator_share_paise=row["amount_paise"] - row["commission_paise"],
+        )
+        for row in rows
+    ]
+
+
+def expire_holds(db: Connection) -> None:
+    rows = db.execute("""
+        UPDATE bookings SET status = 'expired' WHERE status = 'pending_payment' AND hold_expires_at <= now()
+        RETURNING id, driver_id
+    """).fetchall()
+    for row in rows:
+        notify(db, row["driver_id"], f"expired:{row['id']}", "Your unpaid reservation has expired.",
+               f"/driver/bookings/{row['id']}")

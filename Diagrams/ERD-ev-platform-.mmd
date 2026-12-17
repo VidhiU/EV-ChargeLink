@@ -1,0 +1,351 @@
+
+erDiagram
+
+    USER {
+        UUID user_id PK
+        string name
+        string phone UK
+        string email
+        datetime created_at
+        datetime deleted_at
+    }
+
+    VEHICLE {
+        UUID vehicle_id PK
+        UUID user_id FK
+        string make
+        string model
+        string registration_no
+        decimal battery_capacity_kwh
+        string connector_type
+        decimal max_ac_kw
+        decimal max_dc_kw
+        boolean is_default
+        datetime deleted_at
+    }
+
+    OPERATOR {
+        UUID operator_id PK
+        string operator_type
+        string name
+        string contact_name
+        string phone
+        string email
+        string status
+        datetime created_at
+    }
+
+    STATION {
+        UUID station_id PK
+        UUID operator_id FK
+        string name
+        string station_type
+        string address
+        decimal latitude
+        decimal longitude
+        string approval_status
+        string availability_status
+        datetime created_at
+        datetime deleted_at
+    }
+
+    STATION_FACILITY {
+        UUID station_id FK
+        UUID facility_id PK
+        string name
+    }
+
+    CHARGER {
+        UUID charger_id PK
+        UUID station_id FK
+        string charger_type
+        string connector_type
+        decimal power_kw
+        decimal price_per_hour
+        string approval_status
+        string availability_status
+        datetime created_at
+        datetime deleted_at
+        int day_of_week
+        time start_time
+        time end_time
+    }
+
+    PHOTO_ATTACHMENT {
+        UUID photo_id PK
+        UUID station_id FK
+        UUID charger_id FK
+        UUID complaint_id FK
+        string file_reference
+        datetime uploaded_at
+    }
+
+    SLOT {
+        UUID slot_id PK
+        UUID charger_id FK
+        datetime start_time
+        datetime end_time
+        string status
+        datetime hold_expires_at
+    }
+
+    BOOKING {
+        UUID booking_id PK
+        UUID user_id FK
+        UUID vehicle_id FK
+        UUID charger_id FK
+        UUID slot_id FK
+        string booking_reference UK
+        decimal amount
+        decimal commission_amount
+        decimal operator_share
+        string status
+        datetime payment_deadline
+        datetime confirmed_at
+        datetime completed_at
+        datetime created_at
+        string station_name
+        string station_address
+        decimal station_latitude
+        decimal station_longitude
+        string charger_type
+        string connector_type
+        decimal charger_power_kw
+        decimal price_per_hour
+        string vehicle_make
+        string vehicle_model
+        string vehicle_registration
+        decimal vehicle_battery_kwh
+    }
+
+    PAYMENT {
+        UUID payment_id PK
+        UUID booking_id FK
+        string gateway_reference
+        decimal amount
+        decimal commission_amount
+        decimal operator_share
+        string payment_status
+        datetime paid_at
+        datetime escrow_release_at
+        UUID payment_attempt_id
+        string attempt_gateway_reference
+        decimal attempt_amount
+        string attempt_status
+        string failure_reason
+        datetime initiated_at
+        datetime attempt_completed_at
+    }
+
+    REFUND {
+        UUID refund_id PK
+        UUID payment_id FK
+        UUID booking_id FK
+        UUID complaint_id FK
+        decimal amount
+        string reason
+        string status
+        datetime refunded_at
+    }
+
+    COMPLAINT {
+        UUID complaint_id PK
+        UUID booking_id FK
+        UUID user_id FK
+        string category
+        string description
+        string status
+        string operator_decision
+        string operator_remark
+        datetime raised_at
+        datetime decided_at
+        datetime withdrawn_at
+        UUID history_id
+        string previous_status
+        string new_status
+        string actor_type
+        UUID actor_id
+        string history_remark
+        datetime history_created_at
+    }
+
+    REVIEW {
+        UUID review_id PK
+        UUID booking_id FK
+        UUID user_id FK
+        UUID station_id FK
+        int rating
+        string comment
+        datetime created_at
+        datetime deleted_at
+    }
+
+    FAVORITE {
+        UUID user_id FK
+        UUID station_id FK
+        datetime created_at
+    }
+
+    NOTIFICATION {
+        UUID notification_id PK
+        UUID recipient_type
+        UUID recipient_id
+        string notification_type
+        string message
+        boolean is_read
+        datetime sent_at
+    }
+
+    WALLET_ENTRY {
+        UUID wallet_entry_id PK
+        UUID operator_id FK
+        UUID booking_id FK
+        decimal gross_amount
+        decimal commission_amount
+        decimal operator_share
+        string status
+        datetime released_at
+        datetime created_at
+    }
+
+    WITHDRAWAL_REQUEST {
+        UUID withdrawal_id PK
+        UUID operator_id FK
+        decimal amount
+        string status
+        string rejection_reason
+        UUID processed_by_admin_id FK
+        string payout_reference
+        datetime requested_at
+        datetime processed_at
+        UUID payout_account_id
+        string account_placeholder
+        string account_status
+        datetime account_created_at
+    }
+
+    ADMIN {
+        UUID admin_id PK
+        string name
+        string email UK
+        string status
+        datetime created_at
+    }
+
+    DOCUMENT {
+        UUID document_id PK
+        UUID operator_id FK
+        UUID station_id FK
+        UUID charger_id FK
+        string document_type
+        string file_reference
+        string status
+        datetime uploaded_at
+    }
+
+    VERIFICATION_RESULT {
+        UUID verification_id PK
+        UUID document_id FK
+        string entity_type
+        UUID entity_id
+        decimal confidence_score
+        string risk_level
+        string outcome
+        string model_version
+        datetime created_at
+        string check_type
+        string severity
+        string explanation
+        string evidence_reference
+    }
+
+    CHANGE_APPROVAL {
+        UUID change_request_id PK
+        UUID operator_id FK
+        string entity_type
+        UUID entity_id
+        string old_values
+        string new_values
+        string request_status
+        string request_reason
+        datetime submitted_at
+        datetime request_decided_at
+        UUID approval_id
+        string decision
+        string decided_by_type
+        UUID admin_id FK
+        UUID verification_id FK
+        string approval_reason
+        datetime approval_decided_at
+    }
+
+    PLATFORM_SETTING {
+        string setting_key PK
+        string setting_value
+        UUID updated_by_admin_id FK
+        datetime updated_at
+    }
+
+    AUDIT_LOG {
+        UUID audit_log_id PK
+        string actor_type
+        UUID actor_id
+        string action
+        string entity_type
+        UUID entity_id
+        string reason
+        string metadata
+        datetime created_at
+    }
+
+    USER ||--|{ VEHICLE : owns
+    USER ||--o{ BOOKING : makes
+    USER ||--o{ COMPLAINT : raises
+    USER ||--o{ REVIEW : writes
+    USER ||--o{ FAVORITE : saves
+    USER ||--o{ NOTIFICATION : receives
+
+    VEHICLE ||--o{ BOOKING : selected_for
+
+    OPERATOR ||--|{ STATION : owns
+    OPERATOR ||--o{ WALLET_ENTRY : receives
+    OPERATOR ||--o{ WITHDRAWAL_REQUEST : requests
+    OPERATOR ||--o{ DOCUMENT : uploads
+    OPERATOR ||--o{ CHANGE_APPROVAL : submits
+
+    STATION ||--|{ CHARGER : contains
+    STATION ||--o{ PHOTO_ATTACHMENT : has
+    STATION ||--o{ STATION_FACILITY : offers
+    STATION ||--o{ REVIEW : receives
+    STATION ||--o{ FAVORITE : saved_by
+    STATION ||--o{ DOCUMENT : documented
+
+    CHARGER ||--o{ PHOTO_ATTACHMENT : has
+    CHARGER ||--o{ SLOT : offers
+    CHARGER ||--o{ BOOKING : booked_for
+    CHARGER ||--o{ DOCUMENT : documented
+
+    SLOT ||--o| BOOKING : reserved_for
+
+    BOOKING ||--|| PAYMENT : has
+    BOOKING ||--o| COMPLAINT : may_have
+    BOOKING ||--o| REVIEW : may_receive
+    BOOKING ||--o{ WALLET_ENTRY : generates
+    BOOKING ||--o{ REFUND : may_generate
+
+    PAYMENT ||--o{ REFUND : refunds
+    PAYMENT ||--o| WALLET_ENTRY : funds
+
+    COMPLAINT ||--o{ PHOTO_ATTACHMENT : attaches
+    COMPLAINT ||--o{ REFUND : triggers
+
+    ADMIN ||--o{ CHANGE_APPROVAL : decides
+    ADMIN ||--o{ WITHDRAWAL_REQUEST : processes
+    ADMIN ||--o{ PLATFORM_SETTING : updates
+
+    DOCUMENT ||--o{ VERIFICATION_RESULT : verified_by
+    VERIFICATION_RESULT ||--o{ CHANGE_APPROVAL : informs
+
+    ADMIN ||--o{ NOTIFICATION : receives
+    OPERATOR ||--o{ NOTIFICATION : receives
+    ADMIN ||--o{ AUDIT_LOG : actions
