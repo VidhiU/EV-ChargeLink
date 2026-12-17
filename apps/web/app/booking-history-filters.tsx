@@ -7,12 +7,12 @@ export function searchValue(value: string | string[] | undefined) {
   return Array.isArray(value) ? value.at(-1) : value;
 }
 
-export function BookingStatusFilter({ value }: { value?: string }) {
+export function BookingStatusFilter({ value, confirmedOnly = false }: { value?: string; confirmedOnly?: boolean }) {
+  const statuses = confirmedOnly ? ["confirmed", "completed", "cancelled"] : ["pending_payment", "expired", "confirmed", "completed", "cancelled"];
   return <label className="field-label">Booking status
     <select className="field" name="status" defaultValue={value ?? ""}>
       <option value="">All statuses</option>
-      {["pending_payment", "expired", "confirmed", "completed", "cancelled"].map((status) =>
-        <option value={status} key={status}>{titleCase(status)}</option>)}
+      {statuses.map((status) => <option value={status} key={status}>{titleCase(status)}</option>)}
     </select>
   </label>;
 }

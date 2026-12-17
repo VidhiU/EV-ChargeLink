@@ -104,6 +104,14 @@ class BookingHistoryFilters(BaseModel):
             raise HTTPException(422, "The end date must be on or after the start date.")
 
 
+class OperatorHistoryFilters(BookingHistoryFilters):
+    station_id: UUID | None = None
+    charger_id: UUID | None = None
+    payment_status: Literal["test_paid", "refunded"] | None = None
+    complaint_status: Literal["none", "raised", "under_review", "rejected", "resolved", "withdrawn"] | None = None
+    sort: Literal["newest", "oldest"] = "newest"
+
+
 def vehicle_for(db: Connection, driver_id: UUID, vehicle_id: UUID | None = None) -> Row:
     vehicle = db.execute("""
         SELECT * FROM vehicles WHERE driver_id = %s AND archived_at IS NULL AND (%s::uuid IS NULL OR id = %s)
@@ -435,14 +443,25 @@ def pay_booking(booking_id: UUID, payload: TestPaymentInput, driver: Driver, db:
 
 
 @router.get("/operator/bookings")
-def get_operator_bookings(operator: Operator, db: Db) -> list[OperatorBookingView]:
+def get_operator_bookings(operator: Operator, db: Db, filters: Annotated[OperatorHistoryFilters, Query()]) -> list[OperatorBookingView]:
+    filters.validate_dates()
+    direction = "ASC" if filters.sort == "oldest" else "DESC"
     rows = db.execute("""
-        SELECT b.*, s.starts_at, a.display_name, a.phone, r.amount_paise AS refund_paise
+        SELECT b.*, s.starts_at, a.display_name, a.phone, r.amount_paise AS refund_paise, co.status AS complaint_status
         FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
         JOIN chargers c ON c.id = s.charger_id JOIN stations t ON t.id = c.station_id
         JOIN accounts a ON a.id = b.driver_id
-        WHERE t.operator_id = %s AND b.confirmed_at IS NOT NULL ORDER BY s.starts_at DESC LIMIT 100
-    """, (operator["id"],))
+        LEFT JOIN complaints co ON co.booking_id = b.id
+        WHERE t.operator_id = %s AND b.confirmed_at IS NOT NULL
+        AND t.id = coalesce(%s, t.id) AND c.id = coalesce(%s, c.id)
+        AND b.status = coalesce(%s, b.status)
+        AND (%s::text IS NULL OR coalesce(co.status, 'none') = %s)
+        AND (%s::text IS NULL OR CASE WHEN r.booking_id IS NULL THEN 'test_paid' ELSE 'refunded' END = %s)
+    """ + BOOKING_DATE_FILTER + f" ORDER BY s.starts_at {direction}, b.id {direction} LIMIT 100", (
+        operator["id"], filters.station_id, filters.charger_id, filters.status,
+        filters.complaint_status, filters.complaint_status, filters.payment_status, filters.payment_status,
+        filters.from_date, filters.to_date,
+    ))
     return [
         OperatorBookingView(
             **booking_view(row, operator=True).model_dump(),

@@ -2569,7 +2569,16 @@ export interface operations {
     };
     get_operator_bookings_api_v1_operator_bookings_get: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: ("pending_payment" | "expired" | "confirmed" | "completed" | "cancelled") | null;
+                from_date?: string | null;
+                to_date?: string | null;
+                station_id?: string | null;
+                charger_id?: string | null;
+                payment_status?: ("test_paid" | "refunded") | null;
+                complaint_status?: ("none" | "raised" | "under_review" | "rejected" | "resolved" | "withdrawn") | null;
+                sort?: "newest" | "oldest";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2583,6 +2592,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperatorBookingView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

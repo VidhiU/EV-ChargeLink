@@ -31,7 +31,9 @@ export default async function OperatorStationDetails({ params, searchParams }: {
       <main className="flow-page standard-width">
         <Link className="breadcrumb" href="/operator">← My Stations</Link>
         <div className="flow-heading"><div><h1>{station.name}</h1><p className="muted">{station.address}</p></div>
-          <span className="badge green">{titleCase(station.approval_status)}</span></div>
+          <div className="inline-form"><span className="badge green">{titleCase(station.approval_status)}</span>
+            <Link className="outline-button" href={`/operator/bookings?station_id=${station.id}`}>View session history</Link>
+          </div></div>
         <div className="stack-list">
           {["active", "paused"].includes(station.availability_status) && <WorkflowForm action={operatorTool}>
             <input type="hidden" name="id" value={station.id} /><input type="hidden" name="action" value="station-state" />
