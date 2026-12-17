@@ -102,6 +102,7 @@ export async function operatorTool(_: FormState, form: FormData): Promise<FormSt
         category: field(form, "category"), reason: field(form, "reason"),
       }), token);
       revalidatePath("/operator/bookings");
+      revalidatePath(`/operator/bookings/${target}`);
     } else if (action === "station-state" || action === "charger-state") {
       const status = field(form, "status");
       if (status !== "active" && status !== "paused") throw new ApiError(422, "Choose an availability state.");

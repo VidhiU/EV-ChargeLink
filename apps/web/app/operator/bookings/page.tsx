@@ -1,10 +1,10 @@
+import Link from "next/link";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
 import { istDate, istRange, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema, Station } from "@/lib/contracts";
 import { BookingDateFilters, BookingStatusFilter, HistoryFilterActions, searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { WorkspaceHeader } from "@/app/workspace-header";
-import { operatorTool } from "@/app/operations-actions";
-import { WorkflowForm } from "@/app/workflow-form";
+import { CancelBooking } from "./cancel-booking";
 
 export default async function OperatorBookings({ searchParams }: { searchParams: Promise<HistorySearch> }) {
   const { account, token } = await requireWorkspace("operator");
@@ -94,29 +94,21 @@ export default async function OperatorBookings({ searchParams }: { searchParams:
               </dl>
               <p className="tinted-panel payment-strip">{titleCase(booking.payment_status)} <strong>{rupees(booking.amount_paise)} · {rupees(booking.operator_share_paise)} operator share</strong></p>
               {booking.complaint_status && <p className="muted">Complaint · {titleCase(booking.complaint_status)}</p>}
-              <details className="edit-panel"><summary>Cancel booking</summary>
-                <WorkflowForm action={operatorTool}>
-                  <input type="hidden" name="id" value={booking.id} /><input type="hidden" name="action" value="cancel-booking" />
-                  <label className="field-label">Category<select className="field" name="category">
-                    <option value="charger_fault">Charger fault</option><option value="operator_unavailable">Operator unavailable</option>
-                    <option value="other">Other</option>
-                  </select></label>
-                  <label className="field-label">Reason<input className="field" name="reason" maxLength={600} required /></label>
-                  <button className="outline-button danger-button">Cancel and issue test refund</button>
-                </WorkflowForm>
-              </details>
+              <Link className="outline-button" href={`/operator/bookings/${booking.id}`}>View booking</Link>
+              <CancelBooking bookingId={booking.id} />
             </li>)}
           </ul>
         </section>
         <section className="past-bookings"><h2>Past Bookings</h2>
           {past.length ? <div className="surface table-scroll"><table>
-            <thead><tr><th>Station &amp; slot</th><th>Driver &amp; vehicle</th><th>Payment</th><th>Booking</th><th>Complaint</th></tr></thead>
+            <thead><tr><th>Station &amp; slot</th><th>Driver &amp; vehicle</th><th>Payment</th><th>Booking</th><th>Complaint</th><th>Details</th></tr></thead>
             <tbody>{past.map((booking) => <tr key={booking.id}>
               <td>{booking.station_name}<br />{istDate(booking.starts_at)} · {istRange(booking.starts_at, booking.ends_at)}<br />{booking.charger_type} · {booking.connector_type} · {booking.power_kw} kW</td>
               <td>{booking.driver_first_name} ({booking.driver_phone_masked})<br />{booking.vehicle}</td>
               <td>{rupees(booking.amount_paise)}<br />{titleCase(booking.payment_status)}</td>
               <td><span className="badge subtle">{titleCase(booking.status)}</span></td>
               <td>{booking.complaint_status ? titleCase(booking.complaint_status) : "—"}</td>
+              <td><Link className="outline-button" href={`/operator/bookings/${booking.id}`}>View booking</Link></td>
             </tr>)}</tbody>
           </table></div> : <p className="surface roomy muted">{filters ? "No past bookings match these filters." : "No past bookings."}</p>}
         </section></>}

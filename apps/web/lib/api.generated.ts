@@ -415,6 +415,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/bookings/{booking_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Operator Booking */
+        get: operations["get_operator_booking_api_v1_operator_bookings__booking_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/bookings/{booking_id}/cancel": {
         parameters: {
             query?: never;
@@ -1066,6 +1083,27 @@ export interface components {
              */
             created_at: string;
         };
+        /** BookingComplaintSummary */
+        BookingComplaintSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Category */
+            category: string;
+            /** Description */
+            description: string;
+            /** Filename */
+            filename: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** BookingView */
         BookingView: {
             /**
@@ -1299,6 +1337,96 @@ export interface components {
             opens_at: string;
             /** Closes At */
             closes_at: string | null;
+        };
+        /** OperatorBookingDetail */
+        OperatorBookingDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Station Name */
+            station_name: string;
+            /** Station Location */
+            station_location: string;
+            /** Charger Type */
+            charger_type: string;
+            /** Connector Type */
+            connector_type: string;
+            /** Power Kw */
+            power_kw: number;
+            /** Vehicle */
+            vehicle: string;
+            /** Vehicle Registration */
+            vehicle_registration: string;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Hold Expires At
+             * Format: date-time
+             */
+            hold_expires_at: string;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Payment Status */
+            payment_status: string;
+            /** Latitude */
+            latitude?: number | null;
+            /** Longitude */
+            longitude?: number | null;
+            /** Refund Paise */
+            refund_paise?: number | null;
+            /** Cancellation Reason */
+            cancellation_reason?: string | null;
+            /** Complaint Status */
+            complaint_status?: string | null;
+            /**
+             * Can Report Issue
+             * @default false
+             */
+            can_report_issue: boolean;
+            /** Driver First Name */
+            driver_first_name: string;
+            /** Driver Phone Masked */
+            driver_phone_masked: string;
+            /** Operator Share Paise */
+            operator_share_paise: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Paid At
+             * Format: date-time
+             */
+            paid_at: string;
+            /**
+             * Confirmed At
+             * Format: date-time
+             */
+            confirmed_at: string;
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /** Settled At */
+            settled_at: string | null;
+            /** Commission Paise */
+            commission_paise: number;
+            /** Refund At */
+            refund_at: string | null;
+            /** Refund Reason */
+            refund_reason: string | null;
+            complaint: components["schemas"]["BookingComplaintSummary"] | null;
         };
         /** OperatorBookingView */
         OperatorBookingView: {
@@ -2592,6 +2720,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperatorBookingView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_operator_booking_api_v1_operator_bookings__booking_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorBookingDetail"];
                 };
             };
             /** @description Validation Error */

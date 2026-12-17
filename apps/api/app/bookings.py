@@ -84,6 +84,27 @@ class OperatorBookingView(BookingView):
     operator_share_paise: int
 
 
+class BookingComplaintSummary(BaseModel):
+    id: UUID
+    status: str
+    category: str
+    description: str
+    filename: str | None
+    created_at: datetime
+
+
+class OperatorBookingDetail(OperatorBookingView):
+    created_at: datetime
+    paid_at: datetime
+    confirmed_at: datetime
+    cancelled_at: datetime | None
+    settled_at: datetime | None
+    commission_paise: int
+    refund_at: datetime | None
+    refund_reason: str | None
+    complaint: BookingComplaintSummary | None
+
+
 class TestPaymentInput(BaseModel):
     result: Literal["success", "decline"]
     request_id: UUID
@@ -442,17 +463,32 @@ def pay_booking(booking_id: UUID, payload: TestPaymentInput, driver: Driver, db:
     return TestPaymentView(attempt_status=status, booking=booking_view(booking))
 
 
-@router.get("/operator/bookings")
-def get_operator_bookings(operator: Operator, db: Db, filters: Annotated[OperatorHistoryFilters, Query()]) -> list[OperatorBookingView]:
-    filters.validate_dates()
-    direction = "ASC" if filters.sort == "oldest" else "DESC"
-    rows = db.execute("""
-        SELECT b.*, s.starts_at, a.display_name, a.phone, r.amount_paise AS refund_paise, co.status AS complaint_status
+OPERATOR_BOOKING_COLUMNS = """
+    b.*, s.starts_at, a.display_name, a.phone, r.amount_paise AS refund_paise, co.status AS complaint_status
+"""
+OPERATOR_BOOKING_FROM = """
         FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
         JOIN chargers c ON c.id = s.charger_id JOIN stations t ON t.id = c.station_id
         JOIN accounts a ON a.id = b.driver_id
         LEFT JOIN complaints co ON co.booking_id = b.id
         WHERE t.operator_id = %s AND b.confirmed_at IS NOT NULL
+"""
+
+
+def operator_booking_view(row: Row) -> OperatorBookingView:
+    return OperatorBookingView(
+        **booking_view(row, operator=True).model_dump(),
+        driver_first_name=(row["display_name"].split() or ["Driver"])[0],
+        driver_phone_masked=f"•••• {row['phone'][-4:]}" if row["phone"] else "—",
+        operator_share_paise=row["amount_paise"] - row["commission_paise"],
+    )
+
+
+@router.get("/operator/bookings")
+def get_operator_bookings(operator: Operator, db: Db, filters: Annotated[OperatorHistoryFilters, Query()]) -> list[OperatorBookingView]:
+    filters.validate_dates()
+    direction = "ASC" if filters.sort == "oldest" else "DESC"
+    rows = db.execute("SELECT " + OPERATOR_BOOKING_COLUMNS + OPERATOR_BOOKING_FROM + """
         AND t.id = coalesce(%s, t.id) AND c.id = coalesce(%s, c.id)
         AND b.status = coalesce(%s, b.status)
         AND (%s::text IS NULL OR coalesce(co.status, 'none') = %s)
@@ -462,15 +498,31 @@ def get_operator_bookings(operator: Operator, db: Db, filters: Annotated[Operato
         filters.complaint_status, filters.complaint_status, filters.payment_status, filters.payment_status,
         filters.from_date, filters.to_date,
     ))
-    return [
-        OperatorBookingView(
-            **booking_view(row, operator=True).model_dump(),
-            driver_first_name=(row["display_name"].split() or ["Driver"])[0],
-            driver_phone_masked=f"•••• {row['phone'][-4:]}" if row["phone"] else "—",
-            operator_share_paise=row["amount_paise"] - row["commission_paise"],
+    return [operator_booking_view(row) for row in rows]
+
+
+@router.get("/operator/bookings/{booking_id}")
+def get_operator_booking(booking_id: UUID, operator: Operator, db: Db) -> OperatorBookingDetail:
+    row = db.execute("SELECT " + OPERATOR_BOOKING_COLUMNS + """,
+        r.created_at AS refund_at, r.reason AS refund_reason,
+        co.id AS complaint_id, co.category, co.description, co.filename, co.created_at AS complaint_created_at,
+        coalesce((SELECT p.created_at FROM payment_attempts p
+                  WHERE p.booking_id = b.id AND p.status = 'captured'), b.confirmed_at) AS paid_at
+    """ + OPERATOR_BOOKING_FROM + " AND b.id = %s", (operator["id"], booking_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Booking not found.")
+    complaint = None
+    if row["complaint_id"] is not None:
+        complaint = BookingComplaintSummary(
+            id=row["complaint_id"], status=row["complaint_status"], category=row["category"],
+            description=row["description"], filename=row["filename"], created_at=row["complaint_created_at"],
         )
-        for row in rows
-    ]
+    return OperatorBookingDetail(
+        **operator_booking_view(row).model_dump(), created_at=row["created_at"], paid_at=row["paid_at"],
+        confirmed_at=row["confirmed_at"], cancelled_at=row["cancelled_at"], settled_at=row["settled_at"],
+        commission_paise=row["commission_paise"], refund_at=row["refund_at"], refund_reason=row["refund_reason"],
+        complaint=complaint,
+    )
 
 
 def expire_holds(db: Connection) -> None:
