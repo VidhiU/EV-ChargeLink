@@ -6,7 +6,7 @@ This page describes the local demo. The original module Markdown files are the r
 
 | Module | Available workflow |
 | --- | --- |
-| Driver | Synthetic phone OTP, profile and vehicle onboarding, vehicle defaults and archival, compatible station discovery, place search, map and filters, station details and directions, one-hour checkout holds, test payments, booking and payment history, favorites, completed-booking reviews, complaints and escalation, in-app notifications. |
+| Driver | Synthetic phone OTP, profile and vehicle onboarding, vehicle defaults and archival, compatible station discovery, place search, map and filters, station details and directions, one-hour checkout holds, test payments, booking history with status and IST date filters, payment history, favorites, completed-booking reviews, complaints and escalation, in-app notifications. |
 | Operator | Demo account creation, station and charger submissions and revisions, multiple operating intervals, approved schedules, availability and booking views, pause and resume, cancellation with a test refund, complaint resolution or rejection, escrow and redeemable balances, demo withdrawals, station reviews, listing appeals. |
 | Admin | Platform overview, manual submission queue, synthetic verification results and settings, sampled approvals, appeals and revocation, read-only driver and operator directories, station suspension, reactivation and closure, complaint oversight, test payments and escrow, withdrawal decisions, booking defaults, append-only audit log. |
 | Worker | Hold expiry, booking reminders, eligible escrow release, and synthetic verification. |

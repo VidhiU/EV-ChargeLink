@@ -18,6 +18,7 @@ router = APIRouter(tags=["bookings"])
 IST = ZoneInfo("Asia/Kolkata")
 HOUR = timedelta(hours=1)
 OCCUPIED_STATES = ("pending_payment", "confirmed", "completed")
+BookingStatus = Literal["pending_payment", "expired", "confirmed", "completed", "cancelled"]
 
 
 class PublicCharger(BaseModel):
@@ -73,6 +74,7 @@ class BookingView(BaseModel):
     longitude: float | None = None
     refund_paise: int | None = None
     cancellation_reason: str | None = None
+    complaint_status: str | None = None
     can_report_issue: bool = False
 
 
@@ -90,6 +92,16 @@ class TestPaymentInput(BaseModel):
 class TestPaymentView(BaseModel):
     attempt_status: Literal["captured", "declined"]
     booking: BookingView
+
+
+class BookingHistoryFilters(BaseModel):
+    status: BookingStatus | None = None
+    from_date: date | None = None
+    to_date: date | None = None
+
+    def validate_dates(self) -> None:
+        if self.from_date and self.to_date and self.from_date > self.to_date:
+            raise HTTPException(422, "The end date must be on or after the start date.")
 
 
 def vehicle_for(db: Connection, driver_id: UUID, vehicle_id: UUID | None = None) -> Row:
@@ -260,9 +272,10 @@ def operator_availability(station_id: UUID, day: date, operator: Operator, db: D
     return slots_by_charger(db, charger_ids, day, datetime.now(UTC))
 
 
-def booking_view(booking: Row, *, operator: bool = False) -> BookingView:
+def booking_view(booking: Row, *, operator: bool = False, now: datetime | None = None) -> BookingView:
+    now = now or datetime.now(UTC)
     state = booking["status"]
-    if state == "pending_payment" and booking["hold_expires_at"] <= datetime.now(UTC):
+    if state == "pending_payment" and booking["hold_expires_at"] <= now:
         state = "expired"
     data = booking["snapshot"]
     reveal = operator or data["station_type"] == "authorized" or booking["confirmed_at"] is not None
@@ -276,14 +289,21 @@ def booking_view(booking: Row, *, operator: bool = False) -> BookingView:
         amount_paise=booking["amount_paise"],
         payment_status="refunded" if refund else "test_paid" if booking["confirmed_at"] else "unpaid",
         refund_paise=refund, cancellation_reason=booking.get("cancellation_reason"),
-        can_report_issue=state == "confirmed" and booking["starts_at"] <= datetime.now(UTC) < booking["release_eligible_at"],
+        complaint_status=booking.get("complaint_status"),
+        can_report_issue=state == "confirmed" and booking["starts_at"] <= now < booking["release_eligible_at"],
         latitude=data["latitude"] if reveal else None, longitude=data["longitude"] if reveal else None,
     )
 
 
 BOOKING_DETAILS = """
-    SELECT b.*, s.starts_at, s.charger_id, r.amount_paise AS refund_paise
+    SELECT b.*, s.starts_at, s.charger_id, r.amount_paise AS refund_paise, co.status AS complaint_status
     FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
+    LEFT JOIN complaints co ON co.booking_id = b.id
+"""
+
+BOOKING_DATE_FILTER = """
+    AND s.starts_at >= coalesce((%s::date::timestamp AT TIME ZONE 'Asia/Kolkata'), '-infinity'::timestamptz)
+    AND s.starts_at < coalesce(((%s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'), 'infinity'::timestamptz)
 """
 
 
@@ -369,10 +389,15 @@ def get_booking(booking_id: UUID, driver: Driver, db: Db) -> BookingView:
 
 
 @router.get("/driver/bookings")
-def get_driver_bookings(driver: Driver, db: Db) -> list[BookingView]:
-    return [booking_view(row) for row in db.execute(
-        BOOKING_DETAILS + " WHERE b.driver_id = %s ORDER BY s.starts_at DESC, b.created_at DESC LIMIT 100",
-        (driver["id"],))]
+def get_driver_bookings(driver: Driver, db: Db, filters: Annotated[BookingHistoryFilters, Query()]) -> list[BookingView]:
+    filters.validate_dates()
+    now = datetime.now(UTC)
+    rows = db.execute(BOOKING_DETAILS + " WHERE b.driver_id = %s" + BOOKING_DATE_FILTER + """
+        AND (%s::text IS NULL OR CASE WHEN b.status = 'pending_payment' AND b.hold_expires_at <= %s
+            THEN 'expired' ELSE b.status END = %s)
+        ORDER BY s.starts_at DESC, b.created_at DESC, b.id DESC LIMIT 100
+    """, (driver["id"], filters.from_date, filters.to_date, filters.status, now, filters.status))
+    return [booking_view(row, now=now) for row in rows]
 
 
 @router.post("/driver/bookings/{booking_id}/test-payment")

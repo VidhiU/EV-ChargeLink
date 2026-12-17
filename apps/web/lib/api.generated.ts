@@ -1116,6 +1116,8 @@ export interface components {
             refund_paise?: number | null;
             /** Cancellation Reason */
             cancellation_reason?: string | null;
+            /** Complaint Status */
+            complaint_status?: string | null;
             /**
              * Can Report Issue
              * @default false
@@ -1348,6 +1350,8 @@ export interface components {
             refund_paise?: number | null;
             /** Cancellation Reason */
             cancellation_reason?: string | null;
+            /** Complaint Status */
+            complaint_status?: string | null;
             /**
              * Can Report Issue
              * @default false
@@ -2433,7 +2437,11 @@ export interface operations {
     };
     get_driver_bookings_api_v1_driver_bookings_get: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: ("pending_payment" | "expired" | "confirmed" | "completed" | "cancelled") | null;
+                from_date?: string | null;
+                to_date?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2447,6 +2455,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookingView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
