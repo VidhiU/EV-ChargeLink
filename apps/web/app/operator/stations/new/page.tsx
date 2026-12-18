@@ -25,7 +25,7 @@ export default async function NewStation() {
             <ChargerFields offerProof={demo} />
           </section>
           <div className="form-submit">
-            {demo && <p className="muted">Use synthetic files only. Up to 2 MB per sample.</p>}
+            {demo && <p className="muted">Use synthetic files up to 2 MB each. Add your <Link href="/operator/documents">operator documents</Link> before submitting if you want automatic demo verification.</p>}
             <button className="green-button" type="submit">Submit for review →</button>
           </div>
         </WorkflowForm>

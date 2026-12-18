@@ -71,6 +71,7 @@ export async function demoOperatorSignup(_: SignInState, form: FormData): Promis
       body: JSON.stringify({
         display_name: form.get("display_name"), company: form.get("company"),
         operator_type: form.get("operator_type"), email: form.get("email"), password: form.get("password"),
+        phone: String(form.get("phone") ?? "").trim() || null, payout_destination: form.get("payout_destination"),
       }),
     });
     await storeSession(session);

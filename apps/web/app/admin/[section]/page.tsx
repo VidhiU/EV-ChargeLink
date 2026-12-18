@@ -6,16 +6,17 @@ import { adminTool } from "@/app/operations-actions";
 import { AppealCards, ComplaintCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
 import type { Appeal, Complaint } from "@/app/operations-ui";
 import { WorkflowForm } from "@/app/workflow-form";
+import { ledgerFilters, PaymentLedger } from "@/app/payment-ledger";
+import type { HistorySearch } from "@/app/booking-history-filters";
+import { companyDocuments, documentLabel, hostDocuments } from "@/app/evidence-ui";
 
 type AuditItem = { id: string; action: string; actor: string | null; actor_type: string; created_at: string; reason: string | null; target_id: string | null };
-type Payout = { id: string; operator_name: string; amount_paise: number; balance_at_request_paise: number; status: string; reason: string | null };
-type Payment = { id: string; station_name: string; operator_name: string; amount_paise: number; commission_paise: number;
-  escrow_status: string; cancellation_reason: string | null; confirmed_at: string };
 type Verification = { id: string; station_name: string; outcome: string; confidence: number | null; risk: string | null;
-  findings: string[]; model_version: string; completed_at: string | null; sampled: boolean };
+  findings: string[]; model_version: string; completed_at: string | null; sampled: boolean; checks: Schema["EvidenceCheck"][] };
 
-export default async function AdminPage({ params }: {
+export default async function AdminPage({ params, searchParams }: {
   params: Promise<{section:string}>;
+  searchParams: Promise<HistorySearch>;
 }) {
   const { section } = await params;
   const { account, token } = await requireWorkspace("admin");
@@ -39,6 +40,17 @@ export default async function AdminPage({ params }: {
             <label className="field-label">Audit sample (%)<input className="field" name="audit_percent" type="number" min="0" max="100" defaultValue={settings.audit_percent} required /></label>
             <label className="field-label">Minimum prior approvals<input className="field" name="prior_approvals" type="number" min="1" max="100" defaultValue={settings.prior_approvals} required /></label>
           </div>
+          <fieldset className="form-fields"><legend className="field-label">Required authorized company documents</legend>
+            {companyDocuments.map((type) => <label className="checkbox-label" key={type}>
+              <input type="checkbox" name="required_authorized_documents" value={type} defaultChecked={settings.required_authorized_documents?.includes(type)} /> {documentLabel(type)}
+            </label>)}
+          </fieldset>
+          <fieldset className="form-fields"><legend className="field-label">Required private host documents</legend>
+            {hostDocuments.map((type) => <label className="checkbox-label" key={type}>
+              <input type="checkbox" name="required_private_documents" value={type} defaultChecked={settings.required_private_documents?.includes(type)} /> {documentLabel(type)}
+            </label>)}
+          </fieldset>
+          <p className="muted">Changes apply to new submissions. Existing reviews retain their document requirements and thresholds.</p>
           <button className="green-button">Save verifier settings</button>
         </WorkflowForm>
       </section>
@@ -48,6 +60,12 @@ export default async function AdminPage({ params }: {
         <p className="muted">{row.model_version}{row.confidence != null && ` · Confidence ${row.confidence}%`}
           {row.risk && ` · ${titleCase(row.risk)} risk`}{row.sampled && " · Sampled for audit"}</p>
         <ul className="activity-list">{row.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
+        {row.checks?.length > 0 && <details className="edit-panel"><summary>Individual document checks ({row.checks.length})</summary>
+          <ul className="activity-list">{row.checks.map((check, index) => <li key={index}>
+            <div className="card-heading"><strong>{documentLabel(check.document_type)}</strong><Status status={check.outcome} /></div>
+            <p>{check.explanation} · {titleCase(check.risk)} risk{check.confidence != null && ` · ${check.confidence}%`}</p>
+          </li>)}</ul>
+        </details>}
       </li>)}</ul>
     </OperationsPage>;
   }
@@ -56,23 +74,27 @@ export default async function AdminPage({ params }: {
     return <OperationsPage account={account} title="Complaint oversight"><ComplaintCards items={complaints} role="admin" /></OperationsPage>;
   }
   if (section === "payments") {
-    const rows = await api<Payment[]>("/api/v1/admin/payments", {}, token);
+    const filters = ledgerFilters(await searchParams);
+    const [summary, rows] = await Promise.all([
+      api<Schema["AdminMoneySummary"]>("/api/v1/admin/payments/summary", {}, token),
+      api<Schema["PaymentRecord"][]>(`/api/v1/admin/payments${filters.request}`, {}, token),
+    ]);
     return <OperationsPage account={account} title="Payments & escrow">
-      <dl className="metrics">{["held","released","refunded"].map((state) => <div className="surface roomy" key={state}>
-        <dt>{titleCase(state)}</dt><dd>{rupees(rows.filter((row) => row.escrow_status === state).reduce((total,row) => total + row.amount_paise,0))}</dd></div>)}</dl>
-      <div className="surface table-scroll"><table><thead><tr><th>Station</th><th>Payment</th><th>Commission</th><th>Escrow</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.id}><td>{row.station_name}<br />{row.operator_name}</td>
-          <td>{rupees(row.amount_paise)}<br />{istDate(row.confirmed_at)}</td><td>{rupees(row.commission_paise)}</td>
-          <td><Status status={row.escrow_status} />{row.cancellation_reason && <p>{row.cancellation_reason}</p>}</td></tr>)}</tbody></table></div>
+      <dl className="metrics">{[["Held in escrow", summary.held_paise], ["Commission earned", summary.commission_paise],
+        ["Refunds issued", summary.refunded_paise], ["Paid out to operators", summary.paid_out_paise]].map(([label, amount]) =>
+        <div className="surface roomy" key={label}><dt>{label}</dt><dd>{rupees(Number(amount))}</dd></div>)}</dl>
+      <PaymentLedger records={rows} filters={filters} admin />
     </OperationsPage>;
   }
   if (section === "withdrawals") {
-    const rows = await api<Payout[]>("/api/v1/admin/withdrawals", {}, token);
+    const rows = await api<Schema["AdminWithdrawalRecord"][]>("/api/v1/admin/withdrawals", {}, token);
     return <OperationsPage account={account} title="Withdrawal requests">
       {!rows.length && <Empty>No withdrawal requests yet.</Empty>}
       <ul className="stack-list">{rows.map((row) => <li key={row.id} className="surface roomy">
         <div className="card-heading"><h2>{row.operator_name} · {rupees(row.amount_paise)}</h2><Status status={row.status} /></div>
-        <p>Redeemable at request: {rupees(row.balance_at_request_paise)}</p>{row.reason && <p>{row.reason}</p>}
+        <p>Redeemable at request: {rupees(row.balance_at_request_paise)}</p><p>{titleCase(row.payout_destination)} · Requested {istDate(row.created_at)}</p>
+        {row.decided_at && <p>Processed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST</p>}
+        {row.payout_reference && <p className="booking-code">{row.payout_reference}</p>}{row.reason && <p>{row.reason}</p>}
         {row.status === "requested" && <WorkflowForm action={adminTool}><input type="hidden" name="action" value="withdrawal" />
           <input type="hidden" name="id" value={row.id} />
           <label className="field-label">Decision reason<input className="field" name="reason" maxLength={600} required /></label>

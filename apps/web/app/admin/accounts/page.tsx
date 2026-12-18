@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
-import { query } from "@/lib/booking-ui";
+import { istDate, query } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { HistoryFilterActions, searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { Empty, OperationsPage, Status } from "@/app/operations-ui";
@@ -68,12 +68,17 @@ export default async function AccountDirectory({ searchParams }: { searchParams:
     </form>
     {!rows.length && !errorMessage && <Empty>No matching accounts.</Empty>}
     <ul className="stack-list">{rows.slice(0, pageSize).map((row) => <li className="surface row-card" key={row.id}>
-      <div><h2>{row.company || row.display_name}</h2><p>{row.email || row.phone}</p>
+      <div><h2>{row.company || row.display_name}</h2>{row.email && <p>{row.email}</p>}{row.phone && <p>{row.phone}</p>}
         {isOperator && <dl className="booking-facts">
           <div><dt>Operator type</dt><dd>{row.operator_type ? operatorTypes[row.operator_type] : "—"}</dd></div>
           <div><dt>Stations</dt><dd>{row.station_count}</dd></div>
           <div><dt>Listing verification</dt><dd>{row.verification_status ? listingStates[row.verification_status] : "—"}</dd></div>
           <div><dt>Account</dt><dd><Status status={row.account_status} /></dd></div>
+        </dl>}
+        {!isOperator && <dl className="booking-facts">
+          <div><dt>Joined</dt><dd>{istDate(row.created_at)}</dd></div>
+          <div><dt>Active vehicles</dt><dd>{row.vehicle_count}</dd></div>
+          <div><dt>Bookings</dt><dd>{row.booking_count}</dd></div>
         </dl>}
       </div>
       <Link className="outline-button" href={`${path}/${row.id}`}>View details</Link>

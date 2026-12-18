@@ -1,19 +1,21 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
-import { istDate, titleCase } from "@/lib/booking-ui";
+import { istDate, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { adminTool } from "@/app/operations-actions";
-import { Empty, OperationsPage, Status } from "@/app/operations-ui";
+import { Empty, OperationsPage, Status, type Complaint } from "@/app/operations-ui";
+import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { WorkflowForm } from "@/app/workflow-form";
 import { listingStates, operatorTypes } from "../operator-labels";
+import { documentLabel, ProfileDocumentResult } from "@/app/evidence-ui";
 
 type AdminStation = {
   id: string; name: string; address: string; approval_status: string; availability_status: string; archived_at: string | null;
   published_revision_id: string | null; charger_approvals: string[];
   chargers: { id: string; availability_status: string; archived_at: string | null; connector_type: string;
     charger_type: string; power_kw: number; approval_status: string }[];
-  evidence: { id: string; filename: string; created_at: string; target: "station" | "charger"; connector_type: string | null;
+  evidence: { id: string; filename: string; document_type: string; created_at: string; target: "station" | "charger"; connector_type: string | null;
     outcome: string | null; confidence: number | null; findings: string[] | null; completed_at: string | null }[];
 };
 
@@ -22,14 +24,21 @@ type AccountDetails = Schema["AccountDirectoryEntry"] & {
   stations?: AdminStation[];
   vehicles?: {make:string;model:string;registration_number:string;connector_type:string;archived_at:string|null}[];
   bookings?: {id:string;starts_at:string;status:string;snapshot:{station_name:string}}[];
+  payments?: Schema["PaymentActivityPage"];
+  complaints?: Complaint[];
+  payout_destination?: Schema["OperatorProfile"]["payout_destination"];
+  profile_documents?: Schema["OperatorDocuments"];
 };
 
-export default async function AccountDetailsPage({ params }: { params: Promise<{accountId:string}> }) {
+export default async function AccountDetailsPage({ params, searchParams }: {
+  params: Promise<{accountId:string}>; searchParams: Promise<HistorySearch>;
+}) {
   const { account, token } = await requireWorkspace("admin");
   const { accountId } = await params;
+  const paymentCursor = searchValue((await searchParams).payment_cursor);
   let details: AccountDetails;
   try {
-    details = await api(`/api/v1/admin/accounts/${encodeURIComponent(accountId)}`, {}, token);
+    details = await api(`/api/v1/admin/accounts/${encodeURIComponent(accountId)}${query({ payment_cursor: paymentCursor })}`, {}, token);
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 422)) notFound();
     throw error;
@@ -46,19 +55,52 @@ export default async function AccountDetailsPage({ params }: { params: Promise<{
         <div><dt>Account</dt><dd><Status status={details.account_status} /></dd></div>
         <div><dt>Listing verification</dt><dd>{details.verification_status ? listingStates[details.verification_status] : "—"}</dd></div>
         <div><dt>Stations</dt><dd>{details.station_count}</dd></div>
+        <div><dt>Demo payout destination</dt><dd>{details.payout_destination ? titleCase(details.payout_destination) : "—"}</dd></div>
       </dl>}
     </section>
-    {details.role === "driver" ? <section className="surface roomy"><h2>Vehicles</h2>
+    {details.role === "driver" ? <><section className="surface roomy"><h2>Vehicles</h2>
       {!details.vehicles?.length && <Empty>No vehicles.</Empty>}
       <ul className="activity-list">{details.vehicles?.map((vehicle, index) => <li key={index}>
         {vehicle.make} {vehicle.model} · {vehicle.registration_number} · {vehicle.connector_type}
         {vehicle.archived_at && " · Archived"}</li>)}</ul>
-      <h2>Bookings</h2><ul className="activity-list">{details.bookings?.map((booking) => <li key={booking.id}>
+      <h2>Recent bookings ({details.booking_count} total)</h2><ul className="activity-list">{details.bookings?.map((booking) => <li key={booking.id}>
         {booking.snapshot.station_name} · {istDate(booking.starts_at)} <Status status={booking.status} /></li>)}</ul>
-    </section> : <section className="stack-list"><h2>Stations</h2>
+    </section><section className="surface roomy stack-list"><h2>Payment history</h2>
+      {!details.payments?.entries.length && <Empty>No payment activity.</Empty>}
+      <ul className="activity-list">{details.payments?.entries.map((entry) => <li key={`${entry.kind}-${entry.id}`}>
+        <div className="card-heading"><strong>{entry.station_name}</strong><Status status={entry.kind === "payment" ? "paid" : entry.kind === "refund" ? "refunded" : "declined"} /></div>
+        <p>{rupees(entry.amount_paise)} · {istDate(entry.occurred_at)} · {istTime(entry.occurred_at)} IST</p>
+        <p className="muted">Booking {entry.booking_id}</p>{entry.payment_reference && <p className="muted">Test reference {entry.payment_reference}</p>}
+      </li>)}</ul>
+      {(paymentCursor || details.payments?.older_cursor) && <nav className="inline-form" aria-label="User payment history pages">
+        {paymentCursor && <Link className="outline-button" href={`/admin/accounts/${accountId}`}>Newest entries</Link>}
+        {details.payments?.older_cursor && <Link className="outline-button" href={`/admin/accounts/${accountId}${query({ payment_cursor: details.payments.older_cursor })}`}>Older entries</Link>}
+      </nav>}
+    </section><section className="surface roomy stack-list"><h2>Complaints</h2>
+      {!details.complaints?.length && <Empty>No complaints.</Empty>}
+      <ul className="activity-list">{details.complaints?.map((complaint) => <li key={complaint.id}>
+        <div className="card-heading"><strong>{complaint.station_name} · {titleCase(complaint.category)}</strong><Status status={complaint.status} /></div>
+        <p>{complaint.description}</p><p className="muted">Booking {complaint.booking_id} · {istDate(complaint.created_at)}</p>
+        {complaint.filename && <a className="outline-button" href={`/api/complaint-photo/${complaint.id}`}>Download attachment</a>}
+        <ul className="activity-list">{complaint.events.map((event, index) => <li key={index}>
+          {titleCase(event.action)} · {titleCase(event.role)} · {istDate(event.created_at)} · {istTime(event.created_at)} IST
+          {event.remark && <p>{event.remark}</p>}
+        </li>)}</ul>
+      </li>)}</ul>
+    </section></> : <><section className="stack-list"><h2>Operator verification documents</h2>
+      {details.profile_documents && <div className="surface roomy">
+        <strong>Required for new submissions</strong>
+        <p>{details.profile_documents.policy.required_documents.map(documentLabel).join(", ") || "No required profile documents"}</p>
+        {!details.profile_documents.documents.length && <p className="muted">No operator documents uploaded.</p>}
+        <ul className="stack-list">{details.profile_documents.documents.map((document) => <li className="tinted-panel" key={document.id}>
+          <span className="small-label muted">{document.is_current ? "Current version" : "Previous version"}</span>
+          <ProfileDocumentResult document={document} />
+        </li>)}</ul>
+      </div>}
+    </section><section className="stack-list"><h2>Stations</h2>
       {!details.stations?.length && <Empty>This operator has no stations yet.</Empty>}
       <ul className="stack-list">{details.stations?.map((station) => <StationCard key={station.id} station={station} />)}</ul>
-    </section>}
+    </section></>}
   </OperationsPage>;
 }
 
@@ -84,7 +126,7 @@ function StationCard({ station }: { station: AdminStation }) {
       </details>
       {station.evidence.length > 0 && <details className="edit-panel"><summary>Listing evidence ({station.evidence.length})</summary>
         <ul className="activity-list">{station.evidence.map((proof) => <li key={proof.id}>
-          <div className="card-heading"><strong>{proof.filename}</strong>
+          <div className="card-heading"><strong>{documentLabel(proof.document_type)} · {proof.filename}</strong>
             <Status status={proof.outcome ?? "No result recorded"} /></div>
           <p className="muted">{proof.connector_type ? `${proof.connector_type} charger` : titleCase(proof.target)} submission · {istDate(proof.created_at)}</p>
           {proof.completed_at && <p>Checked {istDate(proof.completed_at)}{proof.confidence != null && ` · ${proof.confidence}% confidence`}</p>}

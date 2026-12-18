@@ -5,6 +5,7 @@ import type { Schema } from "@/lib/contracts";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { WorkflowForm } from "@/app/workflow-form";
 import { decideReview } from "@/app/booking-actions";
+import { EvidenceDocuments } from "@/app/evidence-ui";
 
 export default async function ManualReviewQueue({ searchParams }: { searchParams: Promise<{ selected?: string; q?: string }> }) {
   const { account, token } = await requireWorkspace("admin");
@@ -49,8 +50,8 @@ export default async function ManualReviewQueue({ searchParams }: { searchParams
               </div>)}
             </dl>
             <h3>Uploaded Verification Documents</h3>
-            {item.proof ? <a className="outline-button" href={`/api/proofs/${item.proof.id}`}>Download {item.proof.filename}</a>
-              : <p className="muted">No sample proof was attached.</p>}
+            <EvidenceDocuments documents={item.documents ?? []} operatorDocuments={item.operator_documents ?? []}
+              required={item.required_documents ?? []} checks={item.checks ?? []} />
             <WorkflowForm key={item.id} action={decideReview}>
               <input type="hidden" name="revision_id" value={item.id} />
               <input type="hidden" name="target" value={item.target} />

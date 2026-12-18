@@ -4,6 +4,7 @@ import { getSession } from "@/lib/api";
 import { demoOperatorSignup } from "@/app/actions";
 import { WorkflowForm } from "@/app/workflow-form";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { PayoutDestinationField } from "../profile-fields";
 
 export default async function OperatorSignup() {
   const session = await getSession();
@@ -19,9 +20,12 @@ export default async function OperatorSignup() {
         <label className="field-label">Operator type<select className="field" name="operator_type">
           <option value="authorized">Authorized company</option><option value="private">Private host</option>
         </select></label>
+        <label className="field-label">Dummy contact number<input className="field" type="tel" name="phone" placeholder="+919000001001"
+          pattern="[+]919000001[0-9]{3}" required /></label>
         <label className="field-label">Demo email<input className="field" type="email" name="email" placeholder="you@example.test" required /></label>
         <label className="field-label">Password<input className="field" type="password" name="password" minLength={12}
           maxLength={256} autoComplete="new-password" required /></label>
+        <PayoutDestinationField />
         <button className="green-button">Create account</button>
       </WorkflowForm>
       <Link className="breadcrumb back-link" href="/?role=operator">Back to sign in</Link>

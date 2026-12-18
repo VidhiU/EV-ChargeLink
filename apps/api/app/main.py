@@ -1,4 +1,5 @@
 from collections import defaultdict
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
@@ -6,20 +7,30 @@ from app.auth import Admin, CurrentAccount, Driver, Operator, router as auth_rou
 from app.bookings import router as bookings_router
 from app.database import Db
 from app.engagement import router as engagement_router
+from app.evidence import router as evidence_router
 from app.listings import router as listings_router
 from app.operations import platform_money
 from app.operations import router as operations_router
 from app.verification import verification_overview
 from app.verification import router as verification_router
 from app.schemas import AdminOverview, ApprovalSummary, ChargerSummary, Identity, StationSummary, VehicleSummary
+from app.tokens import jwt_signing_key
 
-app = FastAPI(title="ChargeLink API", version="0.2.0", max_body_size=8 * 1024 * 1024)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    jwt_signing_key()
+    yield
+
+
+app = FastAPI(title="ChargeLink API", version="0.2.0", max_body_size=12 * 1024 * 1024, lifespan=lifespan)
 api = APIRouter(prefix="/api/v1")
 api.include_router(auth_router)
 api.include_router(listings_router)
 api.include_router(bookings_router)
 api.include_router(operations_router)
 api.include_router(engagement_router)
+api.include_router(evidence_router)
 api.include_router(verification_router)
 
 
