@@ -188,11 +188,14 @@ textarea.field { resize: vertical; }
 .operator-filter input { max-width: 380px; }
 .operator-filter select { max-width: 190px; }
 .operator-bay { padding: 16px 0; border-top: 1px solid #dfe8e3; }
-.timeline { margin-top: 12px; }
+.timeline { grid-template-columns: repeat(auto-fit, minmax(min(116px, 100%), 1fr)); margin-top: 12px; list-style: none; padding: 0; }
 .timeline .tile-available { background: #e4f8ee; }
 .timeline .tile-held { background: #fff4df; }
 .timeline .tile-booked { background: #e4eefc; }
 .timeline .tile-past { color: var(--muted); }
+.timeline .tile-outside_operating_hours { background: var(--soft); color: var(--muted); }
+.timeline .tile-paused { background: #f1edf9; }
+.timeline .tile-unavailable { background: #f5efef; }
 .edit-panel summary { color: var(--teal); font-weight: 700; cursor: pointer; }
 .operator-bay .edit-panel { margin-top: 14px; }
 .operator-booking-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

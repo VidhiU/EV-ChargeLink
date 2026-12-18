@@ -102,10 +102,41 @@ class ApprovalSummary(BaseModel):
     created_at: datetime
 
 
+class AdminMoneySummary(BaseModel):
+    held_paise: int
+    commission_paise: int
+    paid_out_paise: int
+
+
+class VerificationActivity(BaseModel):
+    auto_approved: int
+    auto_rejected: int
+    escalated: int
+    errors: int
+    average_seconds: float | None
+
+
+class VerificationError(BaseModel):
+    id: UUID
+    station_name: str
+    target: Literal["station", "charger"]
+    findings: list[str]
+    completed_at: datetime
+
+
+class VerificationOverview(BaseModel):
+    today: VerificationActivity
+    last_30_days: VerificationActivity
+    recent_errors: list[VerificationError]
+
+
 class AdminOverview(BaseModel):
     operators: int
     stations: int
     chargers: int
     drivers: int
+    bookings: int
     awaiting_review: int
+    money: AdminMoneySummary
+    verification: VerificationOverview
     recent_decisions: list[ApprovalSummary]

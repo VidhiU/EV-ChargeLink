@@ -2,31 +2,38 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
-import { istDate, istRange, istTime, rupees, titleCase } from "@/lib/booking-ui";
+import { istDate, istDay, istRange, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
+import { ComplaintCard, type Complaint } from "@/app/operations-ui";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { WorkflowForm } from "@/app/workflow-form";
 import { testPayment } from "@/app/booking-actions";
 import { driverTool } from "@/app/operations-actions";
+import { ReportIssueForm } from "../../report-issue-form";
 import { StationMap } from "../../station-map";
 
 export default async function BookingDetails({ params }: { params: Promise<{ bookingId: string }> }) {
   const { account, token } = await requireWorkspace("driver");
   const { bookingId } = await params;
-  let booking: Schema["BookingView"];
+  let booking: Schema["DriverBookingDetail"];
   try {
-    booking = await api(`/api/v1/driver/bookings/${bookingId}`, {}, token);
+    booking = await api(`/api/v1/driver/bookings/${encodeURIComponent(bookingId)}`, {}, token);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) notFound();
+    if (error instanceof ApiError && (error.status === 404 || error.status === 422)) notFound();
     throw error;
   }
   const isConfirmed = booking.status === "confirmed";
   const isHeld = booking.status === "pending_payment";
-  const review = booking.status === "completed"
-    ? await api<{ rating: number; content: string | null; removed_at: string | null } | null>(
-      `/api/v1/driver/bookings/${bookingId}/review`, {}, token
-    )
-    : null;
+  const [review, issues] = await Promise.all([
+    booking.status === "completed"
+      ? api<{ rating: number; content: string | null; removed_at: string | null } | null>(
+        `/api/v1/driver/bookings/${booking.id}/review`, {}, token)
+      : null,
+    booking.complaint_status
+      ? api<Complaint[]>(`/api/v1/complaints${query({ booking_id: booking.id })}`, {}, token)
+      : [],
+  ]);
+  const complaint = issues[0];
   const location = booking.latitude != null && booking.longitude != null
     ? { latitude: booking.latitude, longitude: booking.longitude } : null;
 
@@ -61,7 +68,11 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
               <StationMap pins={[{ ...location, id: booking.id, name: booking.station_name }]}
                 tileUrl={process.env.MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png"} />
             </section>}
-            {booking.can_report_issue && <Link className="outline-button" href={`/driver/complaints?booking=${booking.id}`}>Report an issue</Link>}
+            {complaint && <ComplaintCard item={complaint} role="driver" onBookingPage />}
+            {booking.can_report_issue && !complaint && <details className="surface roomy edit-panel">
+              <summary>Report an issue</summary>
+              <ReportIssueForm bookingId={booking.id} />
+            </details>}
             {booking.status === "completed" && !review?.removed_at && <section className="surface roomy">
               <h2>{review ? "Your review" : "Review this station"}</h2>
               {review && <p>{review.rating} / 5 · {review.content}</p>}
@@ -78,15 +89,28 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
             <h2>{isHeld ? "Test checkout" : "Booking reference"}</h2>
             <div className="roomy">
               <p className="booking-code">{booking.id}</p>
-              <p className="price-line"><span>Total</span><strong>{rupees(booking.amount_paise)}</strong></p>
+              <p className="price-line"><span>{booking.paid_at ? "Amount paid" : "Reservation total"}</span><strong>{rupees(booking.amount_paise)}</strong></p>
               {isHeld ? <WorkflowForm action={testPayment}>
                 <input type="hidden" name="booking_id" value={booking.id} />
                 <input type="hidden" name="request_id" value={randomUUID()} />
                 <p className="muted">This checkout simulates a charge.</p>
                 <button className="green-button" name="result" value="success" type="submit">Confirm test payment</button>
                 <button className="outline-button" name="result" value="decline" type="submit">Simulate decline</button>
-              </WorkflowForm> : <p className="muted">{booking.refund_paise ? `${rupees(booking.refund_paise)} refunded.` :
-                booking.payment_status === "test_paid" ? "Test payment confirmed." : "Payment was not completed."}</p>}
+              </WorkflowForm> : <>
+                {booking.paid_at ? <p className="muted">Test payment captured · <time dateTime={booking.paid_at}>
+                  {istDay(new Date(booking.paid_at))} · {istTime(booking.paid_at)} IST
+                </time></p> : <p className="muted">Payment was not completed.</p>}
+                {booking.payment_reference && <div>
+                  <p>Test payment reference</p><p className="booking-code">{booking.payment_reference}</p>
+                </div>}
+                {booking.refund_paise != null && <section className="tinted-panel">
+                  <p className="price-line"><span>Refund issued</span><strong>{rupees(booking.refund_paise)}</strong></p>
+                  {booking.refunded_at && <p><time dateTime={booking.refunded_at}>
+                    {istDay(new Date(booking.refunded_at))} · {istTime(booking.refunded_at)} IST
+                  </time></p>}
+                  {booking.refund_reason && <p>{booking.refund_reason}</p>}
+                </section>}
+              </>}
             </div>
           </section>
         </div>

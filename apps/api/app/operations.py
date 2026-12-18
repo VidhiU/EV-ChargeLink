@@ -10,7 +10,8 @@ from app.auth import Admin, CurrentAccount, Driver, Operator
 from app.bookings import driver_booking
 from app.database import Connection, Db, Row
 from app.events import audit, notify, notify_admins
-from app.listings import SampleProof, decode_proof
+from app.listings import SampleProof, decode_proof, owned_station
+from app.schemas import AdminMoneySummary
 
 router = APIRouter(tags=["operations"])
 Remark = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
@@ -180,7 +181,7 @@ def report_issue(booking_id: UUID, payload: ComplaintInput, driver: Driver, db: 
 
 COMPLAINT_DETAILS = """
     SELECT q.id, q.booking_id, q.category, q.description, q.status, q.assigned_to, q.appeal_until, q.filename,
-           q.created_at, b.driver_id, b.snapshot->>'station_name' AS station_name, t.operator_id,
+           q.created_at, b.driver_id, b.snapshot->>'station_name' AS station_name, t.id AS station_id, t.operator_id,
            split_part(a.display_name, ' ', 1) AS driver_first_name
     FROM complaints q JOIN bookings b ON b.id = q.booking_id JOIN accounts a ON a.id = b.driver_id
     JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id
@@ -196,9 +197,15 @@ def complaint_access(actor: Row) -> tuple:
 
 
 @router.get("/complaints")
-def complaints(actor: CurrentAccount, db: Db) -> list[dict]:
-    rows = db.execute(COMPLAINT_DETAILS + " WHERE true " + COMPLAINT_ACCESS + " ORDER BY q.created_at DESC LIMIT 100",
-                      complaint_access(actor)).fetchall()
+def complaints(actor: CurrentAccount, db: Db, booking_id: UUID | None = None, station_id: UUID | None = None) -> list[dict]:
+    limit = 100
+    if station_id is not None and actor["role"] == "operator":
+        owned_station(db, actor["id"], station_id)
+        limit = None
+    rows = db.execute(COMPLAINT_DETAILS + """
+        WHERE q.booking_id = coalesce(%s, q.booking_id) AND t.id = coalesce(%s, t.id)
+    """ + COMPLAINT_ACCESS + " ORDER BY q.created_at DESC, q.id DESC LIMIT %s",
+        (booking_id, station_id, *complaint_access(actor), limit)).fetchall()
     by_complaint = {}
     for row in rows:
         row["events"] = []
@@ -409,3 +416,15 @@ def payments(_: Admin, db: Db) -> list[dict]:
         LEFT JOIN booking_refunds r ON r.booking_id = b.id
         WHERE b.confirmed_at IS NOT NULL ORDER BY b.confirmed_at DESC LIMIT 250
     """).fetchall()
+
+
+def platform_money(db: Connection) -> AdminMoneySummary:
+    row = db.execute("""
+        SELECT coalesce(sum(b.amount_paise) FILTER (WHERE b.status = 'confirmed'), 0) AS held_paise,
+               coalesce(sum(b.commission_paise) FILTER (WHERE b.status = 'completed'), 0) AS commission_paise,
+               (SELECT coalesce(sum(amount_paise), 0) FROM withdrawals WHERE status = 'paid') AS paid_out_paise
+        FROM bookings b
+        WHERE b.status IN ('confirmed', 'completed')
+          AND NOT EXISTS (SELECT 1 FROM booking_refunds r WHERE r.booking_id = b.id)
+    """).fetchone()
+    return AdminMoneySummary.model_validate(row)

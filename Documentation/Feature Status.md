@@ -6,17 +6,19 @@ This page describes the local demo. The original module Markdown files are the r
 
 | Module | Available workflow |
 | --- | --- |
-| Driver | Synthetic phone OTP, profile and vehicle onboarding, vehicle defaults and archival, compatible station discovery, place search, map and filters, station details and directions, one-hour checkout holds, test payments, booking history with status and IST date filters, payment history, favorites, completed-booking reviews, complaints and escalation, in-app notifications. |
-| Operator | Demo account creation, station and charger submissions and revisions, multiple operating intervals, approved schedules, availability, filterable station session history, booking details with timestamps and masked driver contact, pause and resume, cancellation with a test refund, complaint resolution or rejection, escrow and redeemable balances, demo withdrawals, station reviews, listing appeals. |
-| Admin | Platform overview, manual submission queue, synthetic verification results and settings, sampled approvals, appeals and revocation, read-only driver and operator directories, station suspension, reactivation and closure, complaint oversight, test payments and escrow, withdrawal decisions, booking defaults, append-only audit log. |
+| Driver | Synthetic phone OTP, profile and vehicle onboarding, vehicle defaults and archival, compatible station discovery, place search, map and filters, station details and directions, one-hour checkout holds, test payments, booking history with status and IST date filters, filterable payment history with separate refund and decline entries, favorites, completed-booking reviews, complaint actions and refund details on each booking, in-app notifications. |
+| Operator | Demo account creation, station and charger submissions and revisions, multiple operating intervals, approved schedules, daily charger timelines with closed hours and pauses, filterable station session history, booking details with timestamps and masked driver contact, pause and resume, cancellation with a test refund, station-level complaints and review ratings, complaint resolution or rejection, escrow and redeemable balances, demo withdrawals, listing appeals. |
+| Admin | Platform overview with booking, escrow, commission, and payout totals, verification activity for today and the last 30 days in IST, manual submission queue, synthetic verification results and settings, sampled approvals, appeals and revocation, searchable driver and operator directories with operator type, listing verification and account filters, station and charger states, listing evidence, station suspension, reactivation and closure, complaint oversight, test payments and escrow, withdrawal decisions, booking defaults, append-only audit log. |
 | Worker | Hold expiry, booking reminders, eligible escrow release, and synthetic verification. |
 
 ## Demo behavior and defaults
 
 - The checkout uses simulated payment attempts and refunds. Admins mark payouts against a demo destination. Test OTP codes work on synthetic numbers.
 - The verifier recognizes only the exact test contents `CHARGELINK DEMO: PASS` and `CHARGELINK DEMO: FAIL`. Other files go to manual review in development. Automatic fixture decisions are disabled by default. The worker records the outcome and a model label and checks for exactly matching proof bytes across operators.
+- The admin overview counts a completed verification without an automatic approval or rejection as escalated. Errors are included in that count. Average time to result runs from submission to completion.
 - Bookings start with a 15-minute hold, a 7-day advance window, a 10% platform commission, and escrow release eligibility 5 hours after the slot. The demo starts with a ₹100 minimum withdrawal and a 24-hour operator complaint appeal window. Admins can change these values for future activity.
 - Optional listing and complaint attachments use private PostgreSQL storage for the demo. Existing approvals from before the verification migration can enter manual review directly.
+- The operator directory summarizes station submissions and published approvals. Account status comes from the login record. Listing evidence shows the stored synthetic verification result for each submitted revision.
 
 ## Remaining work against the module specs
 

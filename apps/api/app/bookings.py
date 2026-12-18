@@ -19,6 +19,8 @@ IST = ZoneInfo("Asia/Kolkata")
 HOUR = timedelta(hours=1)
 OCCUPIED_STATES = ("pending_payment", "confirmed", "completed")
 BookingStatus = Literal["pending_payment", "expired", "confirmed", "completed", "cancelled"]
+SlotStatus = Literal["available", "held", "booked", "past"]
+OperatorSlotStatus = Literal[SlotStatus, "outside_operating_hours", "paused", "unavailable"]
 
 
 class PublicCharger(BaseModel):
@@ -45,7 +47,13 @@ class PublicStation(BaseModel):
 class SlotView(BaseModel):
     starts_at: datetime
     ends_at: datetime
-    status: Literal["available", "held", "booked", "past"]
+    status: SlotStatus
+
+
+class OperatorSlotView(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    status: OperatorSlotStatus
 
 
 class HoldInput(BaseModel):
@@ -76,6 +84,13 @@ class BookingView(BaseModel):
     cancellation_reason: str | None = None
     complaint_status: str | None = None
     can_report_issue: bool = False
+
+
+class DriverBookingDetail(BookingView):
+    payment_reference: UUID | None
+    paid_at: datetime | None
+    refunded_at: datetime | None
+    refund_reason: str | None
 
 
 class OperatorBookingView(BookingView):
@@ -293,12 +308,39 @@ def driver_slots(charger_id: UUID, day: date, driver: Driver, db: Db) -> list[Sl
 
 
 @router.get("/operator/stations/{station_id}/availability")
-def operator_availability(station_id: UUID, day: date, operator: Operator, db: Db) -> dict[UUID, list[SlotView]]:
-    owned_station(db, operator["id"], station_id)
-    charger_ids = [row["id"] for row in db.execute("""
-        SELECT id FROM chargers WHERE station_id = %s AND archived_at IS NULL
-    """, (station_id,))]
-    return slots_by_charger(db, charger_ids, day, datetime.now(UTC))
+def operator_availability(station_id: UUID, day: date, operator: Operator, db: Db) -> dict[UUID, list[OperatorSlotView]]:
+    station = owned_station(db, operator["id"], station_id)
+    if day == date.max:
+        raise HTTPException(422, "Choose an earlier date for the availability timeline.")
+    chargers = db.execute("""
+        SELECT c.id, c.availability_status,
+               EXISTS (SELECT 1 FROM charger_revisions r WHERE r.charger_id = c.id AND r.is_published)
+               AND EXISTS (SELECT 1 FROM station_revisions r WHERE r.station_id = c.station_id AND r.is_published)
+               AS published
+        FROM chargers c WHERE c.station_id = %s AND c.archived_at IS NULL
+    """, (station_id,)).fetchall()
+    slots = slots_by_charger(db, [charger["id"] for charger in chargers], day, datetime.now(UTC))
+    midnight = datetime.combine(day, time.min, IST)
+    hours = {midnight + hour * HOUR for hour in range(24)}
+    timelines = {}
+    for charger in chargers:
+        states = (station["availability_status"], charger["availability_status"])
+        open_status: OperatorSlotStatus = "available"
+        if not charger["published"] or "suspended" in states or "closed" in states:
+            open_status = "unavailable"
+        elif "paused" in states:
+            open_status = "paused"
+
+        scheduled = {slot.starts_at: slot.status for slot in slots[charger["id"]]}
+        outside_status: OperatorSlotStatus = "outside_operating_hours" if charger["published"] else "unavailable"
+        timeline = []
+        for starts in sorted(hours | scheduled.keys()):
+            status = scheduled.get(starts, outside_status)
+            if status == "available":
+                status = open_status
+            timeline.append(OperatorSlotView(starts_at=starts, ends_at=starts + HOUR, status=status))
+        timelines[charger["id"]] = timeline
+    return timelines
 
 
 def booking_view(booking: Row, *, operator: bool = False, now: datetime | None = None) -> BookingView:
@@ -309,6 +351,7 @@ def booking_view(booking: Row, *, operator: bool = False, now: datetime | None =
     data = booking["snapshot"]
     reveal = operator or data["station_type"] == "authorized" or booking["confirmed_at"] is not None
     refund = booking.get("refund_paise")
+    complaint_status = booking.get("complaint_status")
     return BookingView(
         id=booking["id"], status=state, station_name=data["station_name"],
         station_location=data["address"] if reveal else data["public_location"],
@@ -318,14 +361,16 @@ def booking_view(booking: Row, *, operator: bool = False, now: datetime | None =
         amount_paise=booking["amount_paise"],
         payment_status="refunded" if refund else "test_paid" if booking["confirmed_at"] else "unpaid",
         refund_paise=refund, cancellation_reason=booking.get("cancellation_reason"),
-        complaint_status=booking.get("complaint_status"),
-        can_report_issue=state == "confirmed" and booking["starts_at"] <= now < booking["release_eligible_at"],
+        complaint_status=complaint_status,
+        can_report_issue=(state == "confirmed" and complaint_status is None
+                          and booking["starts_at"] <= now < booking["release_eligible_at"]),
         latitude=data["latitude"] if reveal else None, longitude=data["longitude"] if reveal else None,
     )
 
 
 BOOKING_DETAILS = """
-    SELECT b.*, s.starts_at, s.charger_id, r.amount_paise AS refund_paise, co.status AS complaint_status
+    SELECT b.*, s.starts_at, s.charger_id, r.amount_paise AS refund_paise,
+           r.created_at AS refunded_at, r.reason AS refund_reason, co.status AS complaint_status
     FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
     LEFT JOIN complaints co ON co.booking_id = b.id
 """
@@ -413,8 +458,19 @@ def driver_booking(db: Connection, driver_id: UUID, booking_id: UUID, *, lock: b
 
 
 @router.get("/driver/bookings/{booking_id}")
-def get_booking(booking_id: UUID, driver: Driver, db: Db) -> BookingView:
-    return booking_view(driver_booking(db, driver["id"], booking_id))
+def get_booking(booking_id: UUID, driver: Driver, db: Db) -> DriverBookingDetail:
+    booking = driver_booking(db, driver["id"], booking_id)
+    payment = None
+    if booking["confirmed_at"] is not None:
+        payment = db.execute("""
+            SELECT p.id, p.created_at FROM payment_attempts p JOIN bookings b ON b.id = p.booking_id
+            WHERE b.id = %s AND b.driver_id = %s AND p.status = 'captured'
+        """, (booking_id, driver["id"])).fetchone()
+    return DriverBookingDetail(
+        **booking_view(booking).model_dump(), payment_reference=payment["id"] if payment else None,
+        paid_at=payment["created_at"] if payment else booking["confirmed_at"],
+        refunded_at=booking["refunded_at"], refund_reason=booking["refund_reason"],
+    )
 
 
 @router.get("/driver/bookings")

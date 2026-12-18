@@ -7,7 +7,9 @@ from app.bookings import router as bookings_router
 from app.database import Db
 from app.engagement import router as engagement_router
 from app.listings import router as listings_router
+from app.operations import platform_money
 from app.operations import router as operations_router
+from app.verification import verification_overview
 from app.verification import router as verification_router
 from app.schemas import AdminOverview, ApprovalSummary, ChargerSummary, Identity, StationSummary, VehicleSummary
 
@@ -77,10 +79,16 @@ def admin_overview(_: Admin, db: Db) -> AdminOverview:
                (SELECT count(*) FROM stations WHERE archived_at IS NULL) AS stations,
                (SELECT count(*) FROM chargers WHERE archived_at IS NULL) AS chargers,
                (SELECT count(*) FROM accounts WHERE role = 'driver' AND disabled_at IS NULL) AS drivers,
+               (SELECT count(*) FROM bookings) AS bookings,
                (SELECT count(*) FROM station_revisions r JOIN stations s ON s.id = r.station_id
-                WHERE r.approval_status IN ('submitted','resubmitted','under_review') AND s.archived_at IS NULL)
+                LEFT JOIN listing_verifications v ON v.station_revision_id = r.id
+                WHERE r.approval_status IN ('submitted','resubmitted','under_review') AND s.archived_at IS NULL
+                  AND v.outcome IS DISTINCT FROM 'pending')
                + (SELECT count(*) FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
-                  WHERE r.approval_status IN ('submitted','resubmitted','under_review') AND c.archived_at IS NULL)
+                  JOIN stations s ON s.id = c.station_id
+                  LEFT JOIN listing_verifications v ON v.charger_revision_id = r.id
+                  WHERE r.approval_status IN ('submitted','resubmitted','under_review') AND c.archived_at IS NULL
+                    AND s.archived_at IS NULL AND v.outcome IS DISTINCT FROM 'pending')
                AS awaiting_review
     """).fetchone()
     decisions = db.execute("""
@@ -89,7 +97,10 @@ def admin_overview(_: Admin, db: Db) -> AdminOverview:
         FROM approval_decisions d LEFT JOIN station_revisions sr ON sr.id = d.station_revision_id
         LEFT JOIN charger_revisions cr ON cr.id = d.charger_revision_id ORDER BY d.created_at DESC, d.id DESC LIMIT 8
     """)
-    return AdminOverview(**counts, recent_decisions=[ApprovalSummary.model_validate(row) for row in decisions])
+    return AdminOverview(
+        **counts, money=platform_money(db), verification=verification_overview(db),
+        recent_decisions=[ApprovalSummary.model_validate(row) for row in decisions],
+    )
 
 
 app.include_router(api)

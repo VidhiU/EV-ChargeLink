@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, time, timedelta
 from hashlib import sha256
 from os import getenv
 from secrets import randbelow
@@ -9,10 +10,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, model_validator
 
 from app.auth import Admin, Operator
+from app.bookings import IST
 from app.database import Connection, Db
 from app.events import audit, notify, notify_admins
 from app.listings import ReviewDecisionInput, TARGET, apply_listing_decision
 from app.operations import BOOKING_OWNER, Remark, cancel_booking
+from app.schemas import VerificationActivity, VerificationError, VerificationOverview
 
 router = APIRouter(tags=["verification"])
 
@@ -112,17 +115,57 @@ def run_verification(db: Connection) -> None:
         notify_admins(db, f"verification:manual:{item['id']}", "A listing is ready for manual review.", "/admin/reviews")
 
 
-@router.get("/admin/verification")
-def verification_results(_: Admin, db: Db) -> list[dict]:
-    return db.execute("""
+ADMIN_VERIFICATION_ROWS = """
         SELECT v.id, v.station_revision_id, v.charger_revision_id, coalesce(sr.name, sr2.name) AS station_name,
+               CASE WHEN v.station_revision_id IS NOT NULL THEN 'station' ELSE 'charger' END AS target,
                v.outcome, v.confidence, v.risk, v.findings, v.model_version, v.sampled, v.completed_at
         FROM listing_verifications v LEFT JOIN station_revisions sr ON sr.id=v.station_revision_id
         LEFT JOIN charger_revisions cr ON cr.id=v.charger_revision_id LEFT JOIN chargers c ON c.id=cr.charger_id
         LEFT JOIN LATERAL (SELECT name FROM station_revisions WHERE station_id=c.station_id
             ORDER BY created_at DESC,id DESC LIMIT 1) sr2 ON true
+"""
+
+
+@router.get("/admin/verification")
+def verification_results(_: Admin, db: Db) -> list[dict]:
+    return db.execute(ADMIN_VERIFICATION_ROWS + """
         ORDER BY v.created_at DESC LIMIT 100
     """).fetchall()
+
+
+def verification_overview(db: Connection) -> VerificationOverview:
+    now = datetime.now(UTC)
+    today = datetime.combine(now.astimezone(IST).date(), time.min, IST)
+    window_start = today - timedelta(days=29)
+    rows = db.execute("""
+        WITH runs AS (
+            SELECT v.completed_at, v.created_at, v.outcome,
+                   (SELECT d.decision FROM approval_decisions d
+                    WHERE d.actor_type = 'ai' AND d.decision IN ('approved', 'rejected')
+                      AND (d.station_revision_id = v.station_revision_id OR d.charger_revision_id = v.charger_revision_id)
+                    ORDER BY d.created_at, d.id LIMIT 1) AS decision
+            FROM listing_verifications v
+            WHERE v.completed_at BETWEEN %(window_start)s AND %(now)s AND v.outcome <> 'pending'
+        )
+        SELECT period.label,
+               count(*) FILTER (WHERE runs.decision = 'approved') AS auto_approved,
+               count(*) FILTER (WHERE runs.decision = 'rejected') AS auto_rejected,
+               count(runs.completed_at) FILTER (WHERE runs.decision IS NULL) AS escalated,
+               count(*) FILTER (WHERE runs.outcome = 'error') AS errors,
+               avg(extract(epoch FROM runs.completed_at - runs.created_at)) AS average_seconds
+        FROM (VALUES ('today', %(today)s), ('last_30_days', %(window_start)s)) AS period(label, starts_at)
+        LEFT JOIN runs ON runs.completed_at >= period.starts_at
+        GROUP BY period.label
+    """, {"today": today, "window_start": window_start, "now": now})
+    by_period = {row["label"]: VerificationActivity.model_validate(row) for row in rows}
+    errors = db.execute(ADMIN_VERIFICATION_ROWS + """
+        WHERE v.outcome = 'error' AND v.completed_at BETWEEN %s AND %s
+        ORDER BY v.completed_at DESC, v.id DESC LIMIT 8
+    """, (window_start, now))
+    return VerificationOverview(
+        today=by_period["today"], last_30_days=by_period["last_30_days"],
+        recent_errors=[VerificationError.model_validate(row) for row in errors],
+    )
 
 
 @router.get("/admin/verification/settings")

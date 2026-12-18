@@ -1,17 +1,22 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
 
 from app.auth import Admin, CurrentAccount, Driver, Operator
 from app.bookings import BOOKING_DETAILS, PUBLIC_CATALOG
 from app.database import Connection, Db
-from app.listings import VehicleInput
+from app.listings import VehicleInput, owned_station
 from app.schemas import VehicleSummary
 
 router = APIRouter(tags=["accounts and engagement"])
+PaymentActivityKind = Literal["payment", "declined", "refund"]
+PAYMENT_PAGE_SIZE = 25
+OperatorType = Literal["authorized", "private"]
+AccountStatus = Literal["active", "disabled"]
+ListingVerification = Literal["approved", "awaiting_review", "revoked", "rejected", "not_submitted"]
 
 
 class StationReviewInput(BaseModel):
@@ -27,6 +32,51 @@ class StationReview(BaseModel):
     content: str | None
     reviewer: str
     created_at: datetime
+
+
+class OperatorStationReviews(BaseModel):
+    average_rating: float | None
+    review_count: int
+    reviews: list[StationReview]
+
+
+class PaymentHistoryFilters(BaseModel):
+    kind: PaymentActivityKind | None = None
+    from_date: date | None = None
+    to_date: date | None = None
+    cursor: str | None = Field(default=None, max_length=200)
+
+
+class PaymentActivityPosition(BaseModel):
+    id: UUID
+    kind: PaymentActivityKind
+    occurred_at: AwareDatetime
+
+
+class PaymentActivityEntry(PaymentActivityPosition):
+    booking_id: UUID
+    station_name: str
+    amount_paise: int
+    payment_reference: UUID | None
+
+
+class PaymentActivityPage(BaseModel):
+    entries: list[PaymentActivityEntry]
+    older_cursor: str | None
+
+
+class AccountDirectoryEntry(BaseModel):
+    id: UUID
+    display_name: str
+    email: str | None
+    phone: str | None
+    created_at: datetime
+    disabled_at: datetime | None
+    company: str | None
+    operator_type: OperatorType | None
+    station_count: int
+    account_status: AccountStatus
+    verification_status: ListingVerification | None
 
 
 @router.patch("/driver/vehicles/{vehicle_id}")
@@ -125,6 +175,22 @@ def operator_reviews(operator: Operator, db: Db) -> list[StationReview]:
     """, (operator["id"],))]
 
 
+@router.get("/operator/stations/{station_id}/reviews")
+def operator_station_reviews(station_id: UUID, operator: Operator, db: Db) -> OperatorStationReviews:
+    owned_station(db, operator["id"], station_id)
+    rows = db.execute("WITH visible_reviews AS (" + REVIEW_FIELDS + """
+        WHERE r.station_id = %s AND r.removed_at IS NULL
+    )
+    SELECT *, avg(rating) OVER () AS average_rating, count(*) OVER () AS review_count
+    FROM visible_reviews ORDER BY created_at DESC, booking_id DESC
+    """, (station_id,)).fetchall()
+    return OperatorStationReviews(
+        average_rating=rows[0]["average_rating"] if rows else None,
+        review_count=rows[0]["review_count"] if rows else 0,
+        reviews=[StationReview.model_validate(row) for row in rows],
+    )
+
+
 @router.post("/driver/bookings/{booking_id}/review", status_code=204)
 def add_review(booking_id: UUID, payload: StationReviewInput, driver: Driver, db: Db) -> None:
     row = db.execute("""
@@ -164,6 +230,53 @@ def driver_payments(driver: Driver, db: Db) -> list[dict]:
     """, (driver["id"],)).fetchall()
 
 
+@router.get("/driver/payments/activity")
+def driver_payment_activity(driver: Driver, db: Db, filters: Annotated[PaymentHistoryFilters, Query()]) -> PaymentActivityPage:
+    if filters.from_date and filters.to_date and filters.from_date > filters.to_date:
+        raise HTTPException(422, "The end date must be on or after the start date.")
+    try:
+        cursor = PaymentActivityPosition.model_validate_json(filters.cursor) if filters.cursor is not None else None
+    except ValidationError as exc:
+        raise HTTPException(422, "This payment history page link is invalid.") from exc
+
+    rows = db.execute("""
+        WITH owned_bookings AS (
+            SELECT id, snapshot->>'station_name' AS station_name, confirmed_at, amount_paise
+            FROM bookings WHERE driver_id = %(driver)s
+        ), activity AS (
+            SELECT p.id, b.id AS booking_id, b.station_name, p.amount_paise, p.id AS payment_reference,
+                   CASE WHEN p.status = 'captured' THEN 'payment' ELSE 'declined' END AS kind,
+                   p.created_at AS occurred_at
+            FROM owned_bookings b JOIN payment_attempts p ON p.booking_id = b.id
+            UNION ALL
+            SELECT b.id, b.id, b.station_name, r.amount_paise, p.id, 'refund', r.created_at
+            FROM owned_bookings b JOIN booking_refunds r ON r.booking_id = b.id
+            LEFT JOIN payment_attempts p ON p.booking_id = b.id AND p.status = 'captured'
+            UNION ALL
+            SELECT b.id, b.id, b.station_name, b.amount_paise, NULL, 'payment', b.confirmed_at
+            FROM owned_bookings b
+            WHERE b.confirmed_at IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM payment_attempts p WHERE p.booking_id = b.id AND p.status = 'captured'
+            )
+        )
+        SELECT * FROM activity
+        WHERE kind = coalesce(%(kind)s, kind)
+          AND occurred_at >= coalesce((%(from_date)s::date::timestamp AT TIME ZONE 'Asia/Kolkata'), '-infinity'::timestamptz)
+          AND occurred_at < coalesce(((%(to_date)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'), 'infinity'::timestamptz)
+          AND (%(before_at)s::timestamptz IS NULL OR (occurred_at, kind, id) < (%(before_at)s, %(before_kind)s, %(before_id)s))
+        ORDER BY occurred_at DESC, kind DESC, id DESC LIMIT %(limit)s
+    """, {
+        "driver": driver["id"], "kind": filters.kind, "from_date": filters.from_date, "to_date": filters.to_date,
+        "before_at": cursor.occurred_at if cursor else None, "before_kind": cursor.kind if cursor else None,
+        "before_id": cursor.id if cursor else None, "limit": PAYMENT_PAGE_SIZE + 1,
+    }).fetchall()
+    older_cursor = None
+    if len(rows) > PAYMENT_PAGE_SIZE:
+        rows.pop()
+        older_cursor = PaymentActivityPosition.model_validate(rows[-1]).model_dump_json()
+    return PaymentActivityPage(entries=[PaymentActivityEntry.model_validate(row) for row in rows], older_cursor=older_cursor)
+
+
 @router.get("/notifications")
 def notifications(account: CurrentAccount, db: Db) -> list[dict]:
     return db.execute("""
@@ -178,25 +291,57 @@ def read_notifications(account: CurrentAccount, db: Db) -> None:
     db.commit()
 
 
+DIRECTORY_FIELDS = """
+    a.id, a.role, a.display_name, a.email, a.phone, a.created_at, a.disabled_at,
+    o.name AS company, o.operator_type, coalesce(listings.station_count, 0) AS station_count,
+    CASE WHEN a.disabled_at IS NULL THEN 'active' ELSE 'disabled' END AS account_status,
+    listings.verification_status
+"""
+DIRECTORY_ACCOUNTS = """
+    FROM accounts a LEFT JOIN operator_profiles o ON o.account_id = a.id
+    LEFT JOIN LATERAL (
+        SELECT count(*) AS station_count,
+               CASE
+                 WHEN bool_or(published.id IS NOT NULL) THEN 'approved'
+                 WHEN bool_or(latest.approval_status IN ('submitted','resubmitted','under_review')) THEN 'awaiting_review'
+                 WHEN bool_or(latest.approval_status = 'approved') THEN 'revoked'
+                 WHEN bool_or(latest.approval_status = 'rejected') THEN 'rejected'
+                 ELSE 'not_submitted'
+               END AS verification_status
+        FROM stations s LEFT JOIN station_revisions published ON published.station_id = s.id AND published.is_published
+        LEFT JOIN LATERAL (
+            SELECT approval_status FROM station_revisions WHERE station_id = s.id
+            ORDER BY created_at DESC, id DESC LIMIT 1
+        ) latest ON true
+        WHERE s.operator_id = a.id AND s.archived_at IS NULL
+    ) listings ON a.role = 'operator'
+"""
+
+
 @router.get("/admin/accounts")
-def account_directory(_: Admin, db: Db, role: Literal["driver", "operator"] = "driver",
-                      q: Annotated[str, Query(max_length=120)] = "") -> list[dict]:
-    return db.execute("""
-        SELECT a.id, a.display_name, a.email, a.phone, a.created_at, a.disabled_at, o.name AS company,
-               o.operator_type, (SELECT count(*) FROM stations s WHERE s.operator_id = a.id AND s.archived_at IS NULL) AS station_count
-        FROM accounts a LEFT JOIN operator_profiles o ON o.account_id = a.id
-        WHERE a.role = %s AND strpos(lower(concat_ws(' ', a.display_name, a.email, a.phone, o.name)), lower(%s)) > 0
-        ORDER BY a.created_at DESC LIMIT 200
-    """, (role, q.strip())).fetchall()
+def account_directory(
+    _: Admin, db: Db, role: Literal["driver", "operator"] = "driver", q: Annotated[str, Query(max_length=120)] = "",
+    operator_type: OperatorType | None = None, verification_status: ListingVerification | None = None,
+    account_status: AccountStatus | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 200,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+) -> list[AccountDirectoryEntry]:
+    rows = db.execute("WITH directory AS (SELECT " + DIRECTORY_FIELDS + DIRECTORY_ACCOUNTS + """
+        WHERE a.role = %(role)s AND strpos(lower(concat_ws(' ', a.display_name, a.email, a.phone, o.name)), lower(%(q)s)) > 0
+    )
+    SELECT * FROM directory
+    WHERE (%(operator_type)s::text IS NULL OR operator_type = %(operator_type)s)
+      AND (%(verification_status)s::text IS NULL OR verification_status = %(verification_status)s)
+      AND account_status = coalesce(%(account_status)s, account_status)
+    ORDER BY created_at DESC, id DESC LIMIT %(limit)s OFFSET %(offset)s
+    """, {"role": role, "q": q.strip(), "operator_type": operator_type, "verification_status": verification_status,
+          "account_status": account_status, "limit": limit, "offset": offset})
+    return [AccountDirectoryEntry.model_validate(row) for row in rows]
 
 
 @router.get("/admin/accounts/{account_id}")
 def account_details(account_id: UUID, _: Admin, db: Db) -> dict:
-    account = db.execute("""
-        SELECT a.id, a.role, a.display_name, a.email, a.phone, a.created_at, o.name AS company, o.operator_type
-        FROM accounts a LEFT JOIN operator_profiles o ON o.account_id = a.id
-        WHERE a.id = %s AND a.role IN ('driver','operator')
-    """, (account_id,)).fetchone()
+    account = db.execute("SELECT " + DIRECTORY_FIELDS + DIRECTORY_ACCOUNTS +
+                         " WHERE a.id = %s AND a.role IN ('driver','operator')", (account_id,)).fetchone()
     if not account:
         raise HTTPException(404, "Account not found.")
     if account["role"] == "driver":
@@ -209,14 +354,41 @@ def account_details(account_id: UUID, _: Admin, db: Db) -> dict:
         """, (account_id,)).fetchall()
     else:
         account["stations"] = db.execute("""
-            SELECT s.id, s.availability_status, r.name, r.approval_status,
+            SELECT s.id, s.availability_status, s.archived_at, r.name, r.address, r.approval_status,
                    (SELECT published.id FROM station_revisions published WHERE published.station_id = s.id AND published.is_published) AS published_revision_id,
                    ARRAY(SELECT cr.id FROM charger_revisions cr JOIN chargers c ON c.id=cr.charger_id
-                         WHERE c.station_id=s.id AND cr.is_published AND c.availability_status <> 'suspended') AS charger_approvals
+                         WHERE c.station_id=s.id AND c.archived_at IS NULL AND cr.is_published
+                           AND c.availability_status <> 'suspended') AS charger_approvals
             FROM stations s
             JOIN LATERAL (
-                SELECT name, approval_status FROM station_revisions WHERE station_id = s.id
+                SELECT name, address, approval_status FROM station_revisions WHERE station_id = s.id
                 ORDER BY created_at DESC, id DESC LIMIT 1
             ) r ON true WHERE s.operator_id = %s ORDER BY s.created_at DESC
         """, (account_id,)).fetchall()
+        stations = {station["id"]: station for station in account["stations"]}
+        for station in stations.values():
+            station.update(chargers=[], evidence=[])
+        for row in db.execute("""
+            SELECT c.id, c.station_id, c.availability_status, c.archived_at,
+                   latest.connector_type, latest.charger_type, latest.power_kw, latest.approval_status
+            FROM chargers c JOIN stations s ON s.id = c.station_id
+            JOIN LATERAL (
+                SELECT connector_type, charger_type, power_kw, approval_status FROM charger_revisions
+                WHERE charger_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
+            ) latest ON true
+            WHERE s.operator_id = %s AND s.id = ANY(%s) ORDER BY c.created_at, c.id
+        """, (account_id, list(stations))):
+            stations[row["station_id"]]["chargers"].append(row)
+        for row in db.execute("""
+            SELECT p.id, s.id AS station_id, p.filename, p.created_at,
+                   CASE WHEN sr.id IS NOT NULL THEN 'station' ELSE 'charger' END AS target,
+                   cr.connector_type, v.outcome, v.confidence, v.findings, v.completed_at
+            FROM submission_proofs p LEFT JOIN station_revisions sr ON sr.id = p.station_revision_id
+            LEFT JOIN charger_revisions cr ON cr.id = p.charger_revision_id
+            LEFT JOIN chargers c ON c.id = cr.charger_id
+            JOIN stations s ON s.id = coalesce(sr.station_id, c.station_id)
+            LEFT JOIN listing_verifications v ON v.station_revision_id = sr.id OR v.charger_revision_id = cr.id
+            WHERE s.operator_id = %s AND s.id = ANY(%s) ORDER BY p.created_at DESC, p.id DESC
+        """, (account_id, list(stations))):
+            stations[row["station_id"]]["evidence"].append(row)
     return account
