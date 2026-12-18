@@ -32,6 +32,14 @@ async function sampleProof(form: FormData, field: string) {
   return { filename: file.name, base64: Buffer.from(await file.arrayBuffer()).toString("base64") };
 }
 
+async function categorizedDocuments(form: FormData, types: readonly string[]) {
+  const documents = await Promise.all(types.map(async (document_type) => {
+    const proof = await sampleProof(form, document_type);
+    return proof ? { ...proof, document_type } : undefined;
+  }));
+  return documents.filter((document) => document !== undefined);
+}
+
 async function stationData(form: FormData) {
   return {
     name: value(form, "station_name"),
@@ -42,6 +50,7 @@ async function stationData(form: FormData) {
     longitude: value(form, "longitude"),
     facilities: form.getAll("facilities").map(String),
     proof: await sampleProof(form, "station_proof"),
+    documents: await categorizedDocuments(form, ["setup_photo", "installation_photo"]),
   };
 }
 
@@ -58,6 +67,7 @@ async function chargerData(form: FormData) {
     price_per_hour_paise: pricePaise(value(form, "price")),
     schedule: intervals,
     proof: await sampleProof(form, "charger_proof"),
+    documents: await categorizedDocuments(form, ["charger_datasheet", "charger_photo"]),
   };
 }
 
@@ -96,6 +106,20 @@ export async function submitListingChange(_: FormState, form: FormData): Promise
   redirect(`/operator/stations/${station}`);
 }
 
+export async function uploadOperatorDocument(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("operator");
+  try {
+    const documentType = value(form, "document_type");
+    const proof = await sampleProof(form, "document");
+    if (!documentType || !proof) throw new ApiError(422, "Choose a sample document to upload.");
+    await api(`/api/v1/operator/documents/${encodeURIComponent(documentType)}`, json(proof), token);
+  } catch (error) {
+    return errorState(error);
+  }
+  revalidatePath("/operator/documents");
+  return { notice: "Document uploaded." };
+}
+
 export async function decideReview(_: FormState, form: FormData): Promise<FormState> {
   const { token } = await requireWorkspace("admin");
   const target = value(form, "target");
@@ -114,13 +138,18 @@ export async function decideReview(_: FormState, form: FormData): Promise<FormSt
 
 export async function saveDriverProfile(_: FormState, form: FormData): Promise<FormState> {
   const { token } = await requireWorkspace("driver");
+  let hasVehicles: boolean;
   try {
     await api("/api/v1/driver/profile", {
-      method: "PATCH", body: JSON.stringify({ display_name: value(form, "display_name") }),
+      method: "PATCH", body: JSON.stringify({ display_name: value(form, "display_name"), email: value(form, "email") || null }),
     }, token);
+    const vehicles = await api<Schema["VehicleSummary"][]>("/api/v1/driver/vehicles", {}, token);
+    hasVehicles = vehicles.length > 0;
   } catch (error) {
     return errorState(error);
   }
+  revalidatePath("/driver/profile");
+  if (hasVehicles) return { notice: "Profile saved." };
   redirect("/driver/vehicles/new");
 }
 

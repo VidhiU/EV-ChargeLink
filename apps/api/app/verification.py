@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, time, timedelta
 from hashlib import sha256
 from os import getenv
+from re import fullmatch
 from secrets import randbelow
 from typing import Literal
 from uuid import UUID, uuid4
@@ -11,7 +12,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.auth import Admin, Operator
 from app.bookings import IST
-from app.database import Connection, Db
+from app.database import Connection, Db, Row
+from app.evidence import COMPANY_DOCUMENTS, DOCUMENT_LABELS, HOST_DOCUMENTS, CompanyDocument, EvidenceCheck, HostDocument
 from app.events import audit, notify, notify_admins
 from app.listings import ReviewDecisionInput, TARGET, apply_listing_decision
 from app.operations import BOOKING_OWNER, Remark, cancel_booking
@@ -26,11 +28,16 @@ class VerificationRules(BaseModel):
     reject_threshold: int = Field(ge=0, le=99)
     audit_percent: int = Field(ge=0, le=100)
     prior_approvals: int = Field(ge=1, le=100)
+    required_authorized_documents: list[CompanyDocument] = Field(default_factory=lambda: list(COMPANY_DOCUMENTS), max_length=2)
+    required_private_documents: list[HostDocument] = Field(default_factory=lambda: list(HOST_DOCUMENTS), max_length=3)
 
     @model_validator(mode="after")
     def ordered_thresholds(self):
         if self.reject_threshold >= self.approve_threshold:
             raise ValueError("The rejection threshold must be lower than the approval threshold.")
+        for documents in (self.required_authorized_documents, self.required_private_documents):
+            if len(set(documents)) != len(documents):
+                raise ValueError("A document type can only be required once.")
         return self
 
 
@@ -45,7 +52,7 @@ class AppealDecision(BaseModel):
 
 VERIFICATION_SOURCE = """
     SELECT v.*, coalesce(sr.id, cr.id) AS revision_id, t.id AS station_id, t.operator_id,
-           coalesce(sr.approval_status, cr.approval_status) AS approval_status, p.content,
+           coalesce(sr.approval_status, cr.approval_status) AS approval_status,
            (SELECT count(DISTINCT st.id) FROM stations st JOIN station_revisions revisions ON revisions.station_id = st.id
             WHERE st.operator_id = t.operator_id AND revisions.approval_status = 'approved') AS prior_approvals
     FROM listing_verifications v
@@ -53,17 +60,70 @@ VERIFICATION_SOURCE = """
     LEFT JOIN charger_revisions cr ON cr.id = v.charger_revision_id
     LEFT JOIN chargers c ON c.id = cr.charger_id
     JOIN stations t ON t.id = coalesce(sr.station_id, c.station_id)
-    LEFT JOIN submission_proofs p ON p.station_revision_id = sr.id OR p.charger_revision_id = cr.id
 """
 
 
 def evaluate_fixture(proof: bytes | None) -> tuple[str, int | None, str, str]:
     if getenv("APP_ENV") != "development":
         return "error", None, "medium", "A live document verifier has not been configured."
-    if proof == b"CHARGELINK DEMO: PASS":
+    fixture = fullmatch(rb"CHARGELINK DEMO: (PASS|FAIL)(?:\r?\n[A-Za-z0-9_-]{1,80})?(?:\r?\n)?", proof or b"")
+    if fixture and fixture.group(1) == b"PASS":
         return "pass", 99, "low", "Synthetic pass fixture recognized."
-    if proof == b"CHARGELINK DEMO: FAIL":
+    if fixture and fixture.group(1) == b"FAIL":
         return "fail", 5, "high", "Synthetic mismatch fixture recognized."
+    return "manual", None, "medium", "This submission needs manual document review."
+
+
+def evaluate_evidence(db: Connection, item: Row) -> tuple[list[EvidenceCheck], bool]:
+    files = db.execute("""
+        SELECT id, document_type, content, 'listing' AS source FROM submission_proofs
+        WHERE station_revision_id = %s OR charger_revision_id = %s
+        UNION ALL
+        SELECT d.id, d.document_type, d.content, 'profile' FROM verification_operator_documents assignment
+        JOIN operator_documents d ON d.id = assignment.document_id WHERE assignment.verification_id = %s
+        ORDER BY document_type, id
+    """, (item["revision_id"], item["revision_id"], item["id"])).fetchall()
+    hashes = [sha256(file["content"]).digest() for file in files]
+    duplicates = set()
+    if hashes:
+        duplicates = {row["content_hash"] for row in db.execute("""
+            SELECT sha256(p.content) AS content_hash FROM submission_proofs p
+            LEFT JOIN station_revisions sr ON sr.id = p.station_revision_id
+            LEFT JOIN charger_revisions cr ON cr.id = p.charger_revision_id
+            LEFT JOIN chargers c ON c.id = cr.charger_id JOIN stations s ON s.id = coalesce(sr.station_id, c.station_id)
+            WHERE s.operator_id <> %s AND sha256(p.content) = ANY(%s)
+            UNION
+            SELECT sha256(content) FROM operator_documents WHERE operator_id <> %s AND sha256(content) = ANY(%s)
+        """, (item["operator_id"], hashes, item["operator_id"], hashes))}
+    checks = []
+    for file, digest in zip(files, hashes):
+        outcome, confidence, risk, explanation = evaluate_fixture(file["content"])
+        if digest in duplicates:
+            outcome, confidence, risk, explanation = "duplicate", None, "high", "A matching proof belongs to another operator. Manual review is required."
+        checks.append(EvidenceCheck(document_id=file["id"], document_type=file["document_type"], source=file["source"],
+                                    outcome=outcome, confidence=confidence, risk=risk, explanation=explanation))
+    required = (item["rules_snapshot"] or {}).get("required_documents", [])
+    provided = {file["document_type"] for file in files}
+    for document_type in required:
+        if document_type not in provided:
+            source = "profile" if document_type in (*COMPANY_DOCUMENTS, *HOST_DOCUMENTS) else "listing"
+            checks.append(EvidenceCheck(document_id=None, document_type=document_type, source=source, outcome="missing",
+                                        confidence=None, risk="medium", explanation="Required document was missing at submission."))
+    return checks, bool(duplicates)
+
+
+def summarize_checks(checks: list[EvidenceCheck]) -> tuple[str, int | None, str, str]:
+    if getenv("APP_ENV") != "development":
+        return "error", None, "medium", "A live document verifier has not been configured."
+    outcomes = {check.outcome for check in checks}
+    if "duplicate" in outcomes:
+        return "manual", None, "high", "Matching evidence requires manual review."
+    if "missing" in outcomes:
+        return "manual", None, "medium", "Required documents are missing."
+    if "fail" in outcomes:
+        return "fail", 5, "high", "Synthetic mismatch fixture recognized."
+    if outcomes == {"pass"}:
+        return "pass", 99, "low", "All submitted evidence passed the synthetic checks."
     return "manual", None, "medium", "This submission needs manual document review."
 
 
@@ -73,18 +133,11 @@ def run_verification(db: Connection) -> None:
     """).fetchone()
     if not item:
         return
-    rules = db.execute("SELECT * FROM verification_settings WHERE id").fetchone()
-    outcome, confidence, risk, note = evaluate_fixture(item["content"])
-    duplicate = bool(item["content"] and db.execute("""
-        SELECT 1 FROM submission_proofs p
-        LEFT JOIN station_revisions sr ON sr.id = p.station_revision_id
-        LEFT JOIN charger_revisions cr ON cr.id = p.charger_revision_id
-        LEFT JOIN chargers c ON c.id = cr.charger_id JOIN stations s ON s.id = coalesce(sr.station_id, c.station_id)
-        WHERE s.operator_id <> %s AND sha256(p.content) = %s LIMIT 1
-    """, (item["operator_id"], sha256(item["content"]).digest())).fetchone())
+    rules = item["rules_snapshot"] or db.execute("SELECT * FROM verification_settings WHERE id").fetchone()
+    checks, duplicate = evaluate_evidence(db, item)
+    outcome, confidence, risk, note = summarize_checks(checks)
     findings = [note]
-    if duplicate:
-        findings.append("A matching proof belongs to another operator. Manual review is required.")
+    findings.extend(f"{DOCUMENT_LABELS[check.document_type]}: {check.explanation}" for check in checks)
     if item["prior_approvals"] < rules["prior_approvals"]:
         findings.append("This operator has not reached the minimum prior approvals.")
     eligible = (rules["auto_decisions"] and not duplicate and item["prior_approvals"] >= rules["prior_approvals"]
@@ -97,11 +150,11 @@ def run_verification(db: Connection) -> None:
             decision = "reject"
     sampled = decision == "approve" and randbelow(100) < rules["audit_percent"]
     db.execute("""
-        UPDATE listing_verifications SET outcome=%s, confidence=%s, risk=%s, findings=%s, sampled=%s,
+        UPDATE listing_verifications SET outcome=%s, confidence=%s, risk=%s, findings=%s, checks=%s, sampled=%s,
             completed_at=now() WHERE id=%s
-    """, (outcome, confidence, risk, Jsonb(findings), sampled, item["id"]))
-    extra = dict(model=item["model_version"], confidence=confidence, risk=risk, findings=findings, sampled=sampled)
-    audit(db, "verification_finished", item["revision_id"], data=extra, automated=True)
+    """, (outcome, confidence, risk, Jsonb(findings), Jsonb([check.model_dump(mode="json") for check in checks]), sampled, item["id"]))
+    extra = dict(model=item["model_version"], confidence=confidence, risk=risk, findings=findings, sampled=sampled,
+                 checks=[check.model_dump(mode="json") for check in checks], rules=rules)
     if decision:
         try:
             apply_listing_decision(db, "station" if item["station_revision_id"] else "charger", item["revision_id"],
@@ -109,16 +162,23 @@ def run_verification(db: Connection) -> None:
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
+            decision = None
+            sampled = False
+            extra["sampled"] = False
+            db.execute("UPDATE listing_verifications SET sampled = false WHERE id = %s", (item["id"],))
+    audit(db, "verification_finished", item["revision_id"], data=extra, automated=True)
     if sampled:
         notify_admins(db, f"verification:sample:{item['id']}", "A synthetic automatic approval was sampled.", "/admin/verification")
     if not decision:
         notify_admins(db, f"verification:manual:{item['id']}", "A listing is ready for manual review.", "/admin/reviews")
+        notify(db, item["operator_id"], f"verification:manual:{item['id']}", "Your listing has been sent for manual review.",
+               f"/operator/stations/{item['station_id']}?view=evidence")
 
 
 ADMIN_VERIFICATION_ROWS = """
         SELECT v.id, v.station_revision_id, v.charger_revision_id, coalesce(sr.name, sr2.name) AS station_name,
                CASE WHEN v.station_revision_id IS NOT NULL THEN 'station' ELSE 'charger' END AS target,
-               v.outcome, v.confidence, v.risk, v.findings, v.model_version, v.sampled, v.completed_at
+               v.outcome, v.confidence, v.risk, v.findings, v.model_version, v.sampled, v.completed_at, v.checks
         FROM listing_verifications v LEFT JOIN station_revisions sr ON sr.id=v.station_revision_id
         LEFT JOIN charger_revisions cr ON cr.id=v.charger_revision_id LEFT JOIN chargers c ON c.id=cr.charger_id
         LEFT JOIN LATERAL (SELECT name FROM station_revisions WHERE station_id=c.station_id
@@ -175,13 +235,21 @@ def verification_settings(_: Admin, db: Db) -> VerificationRules:
 
 @router.put("/admin/verification/settings")
 def update_verification_settings(payload: VerificationRules, admin: Admin, db: Db) -> VerificationRules:
-    db.execute("""
+    values = payload.model_dump()
+    for key in ("required_authorized_documents", "required_private_documents"):
+        if key not in payload.model_fields_set:
+            values[key] = None
+    row = db.execute("""
         UPDATE verification_settings SET auto_decisions=%(auto_decisions)s, approve_threshold=%(approve_threshold)s,
-        reject_threshold=%(reject_threshold)s, audit_percent=%(audit_percent)s, prior_approvals=%(prior_approvals)s WHERE id
-    """, payload.model_dump())
-    audit(db, "verification_settings_updated", None, admin["id"], data=payload.model_dump())
+        reject_threshold=%(reject_threshold)s, audit_percent=%(audit_percent)s, prior_approvals=%(prior_approvals)s,
+        required_authorized_documents=coalesce(%(required_authorized_documents)s::text[], required_authorized_documents),
+        required_private_documents=coalesce(%(required_private_documents)s::text[], required_private_documents)
+        WHERE id RETURNING *
+    """, values).fetchone()
+    updated = VerificationRules.model_validate(row)
+    audit(db, "verification_settings_updated", None, admin["id"], data=updated.model_dump())
     db.commit()
-    return payload
+    return updated
 
 
 REJECTIONS = """

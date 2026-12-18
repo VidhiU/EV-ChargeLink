@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
-import { istDay, istRange, query, rupees, titleCase } from "@/lib/booking-ui";
+import { istDate, istDay, istRange, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema, Station } from "@/lib/contracts";
 import { submitListingChange } from "@/app/booking-actions";
 import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
-import { ComplaintCards, Empty, type Complaint } from "@/app/operations-ui";
+import { ComplaintCards, Empty, Status, type Complaint } from "@/app/operations-ui";
 import { WorkflowForm } from "@/app/workflow-form";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { operatorTool } from "@/app/operations-actions";
 import { ChargerFields, StationFields } from "../../listing-fields";
 import { ReviewList } from "../../review-list";
+import { EvidenceDocuments } from "@/app/evidence-ui";
 
 const awaiting = new Set(["submitted", "under_review", "resubmitted"]);
 
@@ -22,7 +23,7 @@ export default async function OperatorStationDetails({ params, searchParams }: {
   const { stationId } = await params;
   const search = await searchParams;
   const requested = searchValue(search.view);
-  const view = requested === "complaints" || requested === "reviews" ? requested : "availability";
+  const view = requested === "complaints" || requested === "reviews" || requested === "evidence" ? requested : "availability";
   const stations = await api<Station[]>("/api/v1/operator/stations", {}, token);
   const station = stations.find((item) => item.id === stationId);
   if (!station) notFound();
@@ -31,6 +32,7 @@ export default async function OperatorStationDetails({ params, searchParams }: {
     { label: "Availability", view: "availability", href: path },
     { label: "Complaints", view: "complaints", href: `${path}?view=complaints` },
     { label: "Reviews", view: "reviews", href: `${path}?view=reviews` },
+    { label: "Verification evidence", view: "evidence", href: `${path}?view=evidence` },
   ];
 
   let content: React.ReactNode;
@@ -45,6 +47,17 @@ export default async function OperatorStationDetails({ params, searchParams }: {
         <p>Average rating <strong>{report.average_rating?.toFixed(1)} / 5</strong> · {report.review_count} {report.review_count === 1 ? "review" : "reviews"}</p>
         <ReviewList reviews={report.reviews} />
       </div> : <Empty>There are no reviews for this station yet.</Empty>}
+    </section>;
+  } else if (view === "evidence") {
+    const evidence = await api<Schema["ListingEvidence"][]>(`/api/v1/operator/stations/${station.id}/evidence`, {}, token);
+    content = <section className="stack-list"><h2>Verification evidence</h2>
+      <Link className="outline-button" href="/operator/documents">Manage operator documents</Link>
+      {!evidence.length && <Empty>No submissions to display.</Empty>}
+      <ul className="stack-list">{evidence.map((entry) => <li className="surface roomy stack-list" key={entry.id}>
+        <div className="card-heading"><h3>{entry.name} · {titleCase(entry.target)}</h3><Status status={entry.status} /></div>
+        <p className="muted">Submitted {istDate(entry.submitted_at)}{entry.verification_outcome && ` · Verification ${titleCase(entry.verification_outcome)}`}</p>
+        <EvidenceDocuments documents={entry.documents} operatorDocuments={entry.operator_documents} required={entry.required_documents} />
+      </li>)}</ul>
     </section>;
   } else {
     content = <StationAvailability station={station} day={searchValue(search.day)} token={token} />;

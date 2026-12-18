@@ -117,6 +117,21 @@ export async function operatorTool(_: FormState, form: FormData): Promise<FormSt
   }
 }
 
+export async function saveOperatorProfile(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("operator");
+  try {
+    await api("/api/v1/operator/profile", json({
+      display_name: field(form, "display_name"), company: field(form, "company"),
+      phone: field(form, "phone") || null, payout_destination: field(form, "payout_destination"),
+    }, "PATCH"), token);
+    revalidatePath("/operator/profile");
+    revalidatePath("/operator/wallet");
+    return { notice: "Profile saved." };
+  } catch (error) {
+    return handle(error);
+  }
+}
+
 export async function adminTool(_: FormState, form: FormData): Promise<FormState> {
   const { token } = await requireWorkspace("admin");
   try {
@@ -133,6 +148,8 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
         auto_decisions: form.has("auto_decisions"), approve_threshold: Number(field(form, "approve_threshold")),
         reject_threshold: Number(field(form, "reject_threshold")), audit_percent: Number(field(form, "audit_percent")),
         prior_approvals: Number(field(form, "prior_approvals")),
+        required_authorized_documents: form.getAll("required_authorized_documents").map(String),
+        required_private_documents: form.getAll("required_private_documents").map(String),
       }, "PUT"), token);
       revalidatePath("/admin/verification");
     } else if (action === "appeal") {

@@ -20,6 +20,7 @@ export default async function AdminDashboard() {
   const money = [
     ["Held in escrow", overview.money.held_paise],
     ["Commission earned", overview.money.commission_paise],
+    ["Refunds issued", overview.money.refunded_paise],
     ["Paid out to operators", overview.money.paid_out_paise],
   ] as const;
   const activity = [

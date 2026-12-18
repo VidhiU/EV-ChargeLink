@@ -113,7 +113,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get Driver Profile */
+        get: operations["get_driver_profile_api_v1_driver_profile_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -204,6 +205,23 @@ export interface paths {
         put?: never;
         /** Revise Charger */
         post: operations["revise_charger_api_v1_operator_stations__station_id__chargers__charger_id__revisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/stations/{station_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listing Evidence */
+        get: operations["listing_evidence_api_v1_operator_stations__station_id__evidence_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -671,6 +689,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/wallet/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Wallet Entries */
+        get: operations["wallet_entries_api_v1_operator_wallet_entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/payments": {
         parameters: {
             query?: never;
@@ -686,6 +721,41 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payments/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment Summary */
+        get: operations["payment_summary_api_v1_admin_payments_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Operator Profile */
+        get: operations["get_operator_profile_api_v1_operator_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Operator Profile */
+        patch: operations["update_operator_profile_api_v1_operator_profile_patch"];
         trace?: never;
     };
     "/api/v1/driver/vehicles/{vehicle_id}": {
@@ -913,6 +983,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Operator Documents */
+        get: operations["get_operator_documents_api_v1_operator_documents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/documents/{document_type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Operator Document */
+        post: operations["upload_operator_document_api_v1_operator_documents__document_type__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator-documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Operator Document */
+        get: operations["download_operator_document_api_v1_operator_documents__document_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/verification": {
         parameters: {
             query?: never;
@@ -1104,6 +1225,10 @@ export interface components {
             account_status: "active" | "disabled";
             /** Verification Status */
             verification_status: ("approved" | "awaiting_review" | "revoked" | "rejected" | "not_submitted") | null;
+            /** Vehicle Count */
+            vehicle_count: number;
+            /** Booking Count */
+            booking_count: number;
         };
         /** AdminMoneySummary */
         AdminMoneySummary: {
@@ -1113,6 +1238,8 @@ export interface components {
             commission_paise: number;
             /** Paid Out Paise */
             paid_out_paise: number;
+            /** Refunded Paise */
+            refunded_paise: number;
         };
         /** AdminOverview */
         AdminOverview: {
@@ -1132,6 +1259,48 @@ export interface components {
             verification: components["schemas"]["VerificationOverview"];
             /** Recent Decisions */
             recent_decisions: components["schemas"]["ApprovalSummary"][];
+        };
+        /** AdminWithdrawalRecord */
+        AdminWithdrawalRecord: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Operator Id
+             * Format: uuid
+             */
+            operator_id: string;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Balance At Request Paise */
+            balance_at_request_paise: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "paid" | "rejected";
+            /**
+             * Payout Destination
+             * @enum {string}
+             */
+            payout_destination: "demo_wallet" | "demo_bank";
+            /** Payout Reference */
+            payout_reference: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Operator Name */
+            operator_name: string;
         };
         /** AppealDecision */
         AppealDecision: {
@@ -1272,6 +1441,20 @@ export interface components {
             /** Schedule */
             schedule: components["schemas"]["HoursInput"][];
             proof?: components["schemas"]["SampleProof"] | null;
+            /** Documents */
+            documents?: components["schemas"]["ChargerProof"][];
+        };
+        /** ChargerProof */
+        ChargerProof: {
+            /** Filename */
+            filename: string;
+            /** Base64 */
+            base64: string;
+            /**
+             * Document Type
+             * @enum {string}
+             */
+            document_type: "charger_datasheet" | "charger_photo";
         };
         /** ChargerSummary */
         ChargerSummary: {
@@ -1336,6 +1519,25 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+            /** Phone */
+            phone?: string | null;
+            /**
+             * Payout Destination
+             * @default demo_wallet
+             * @enum {string}
+             */
+            payout_destination: "demo_wallet" | "demo_bank";
+        };
+        /** DocumentPolicy */
+        DocumentPolicy: {
+            /** Allowed Documents */
+            allowed_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill"))[];
+            /** Required Documents */
+            required_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill"))[];
+            /** Station Documents */
+            station_documents?: ("setup_photo" | "installation_photo")[];
+            /** Charger Documents */
+            charger_documents?: ("charger_datasheet" | "charger_photo")[];
         };
         /** DriverBookingDetail */
         DriverBookingDetail: {
@@ -1403,10 +1605,64 @@ export interface components {
             /** Refund Reason */
             refund_reason: string | null;
         };
+        /** DriverProfile */
+        DriverProfile: {
+            /** Display Name */
+            display_name: string;
+            /** Phone */
+            phone: string;
+            /** Email */
+            email: string | null;
+        };
         /** DriverProfileInput */
         DriverProfileInput: {
             /** Display Name */
             display_name: string;
+            /** Email */
+            email?: string | null;
+        };
+        /** EvidenceCheck */
+        EvidenceCheck: {
+            /** Document Id */
+            document_id: string | null;
+            /** Document Type */
+            document_type: ("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "profile" | "listing";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pass" | "fail" | "manual" | "error" | "missing" | "duplicate";
+            /** Confidence */
+            confidence: number | null;
+            /**
+             * Risk
+             * @enum {string}
+             */
+            risk: "low" | "medium" | "high";
+            /** Explanation */
+            explanation: string;
+        };
+        /** EvidenceFile */
+        EvidenceFile: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Filename */
+            filename: string;
+            /** Document Type */
+            document_type: ("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** Governance */
         Governance: {
@@ -1472,6 +1728,33 @@ export interface components {
             role: "driver" | "operator" | "admin";
             /** Display Name */
             display_name: string;
+        };
+        /** ListingEvidence */
+        ListingEvidence: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "station" | "charger";
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+            /** Submitted At */
+            submitted_at: string;
+            /** Verification Outcome */
+            verification_outcome: string | null;
+            /** Documents */
+            documents: components["schemas"]["EvidenceFile"][];
+            /** Operator Documents */
+            operator_documents: components["schemas"]["EvidenceFile"][];
+            /** Required Documents */
+            required_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
         };
         /** OperatingHours */
         OperatingHours: {
@@ -1639,6 +1922,70 @@ export interface components {
             /** Operator Share Paise */
             operator_share_paise: number;
         };
+        /** OperatorDocumentRecord */
+        OperatorDocumentRecord: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Filename */
+            filename: string;
+            /** Document Type */
+            document_type: ("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Is Current */
+            is_current: boolean;
+            /** Verification Outcome */
+            verification_outcome: string | null;
+            /** Checked At */
+            checked_at: string | null;
+        };
+        /** OperatorDocuments */
+        OperatorDocuments: {
+            policy: components["schemas"]["DocumentPolicy"];
+            /** Documents */
+            documents: components["schemas"]["OperatorDocumentRecord"][];
+        };
+        /** OperatorProfile */
+        OperatorProfile: {
+            /** Display Name */
+            display_name: string;
+            /** Company */
+            company: string;
+            /**
+             * Operator Type
+             * @enum {string}
+             */
+            operator_type: "authorized" | "private";
+            /** Phone */
+            phone: string | null;
+            /** Email */
+            email: string;
+            /**
+             * Payout Destination
+             * @enum {string}
+             */
+            payout_destination: "demo_wallet" | "demo_bank";
+        };
+        /** OperatorProfileInput */
+        OperatorProfileInput: {
+            /** Display Name */
+            display_name: string;
+            /** Company */
+            company: string;
+            /** Phone */
+            phone?: string | null;
+            /**
+             * Payout Destination
+             * @enum {string}
+             */
+            payout_destination: "demo_wallet" | "demo_bank";
+        };
         /** OperatorSlotView */
         OperatorSlotView: {
             /**
@@ -1741,6 +2088,49 @@ export interface components {
             entries: components["schemas"]["PaymentActivityEntry"][];
             /** Older Cursor */
             older_cursor: string | null;
+        };
+        /** PaymentRecord */
+        PaymentRecord: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Station Name */
+            station_name: string;
+            /**
+             * Operator Id
+             * Format: uuid
+             */
+            operator_id: string;
+            /** Operator Name */
+            operator_name: string;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Commission Paise */
+            commission_paise: number;
+            /** Operator Share Paise */
+            operator_share_paise: number;
+            /**
+             * Confirmed At
+             * Format: date-time
+             */
+            confirmed_at: string;
+            /** Settled At */
+            settled_at: string | null;
+            /**
+             * Escrow Status
+             * @enum {string}
+             */
+            escrow_status: "held" | "released" | "refunded";
+            /** Refunded At */
+            refunded_at: string | null;
+            /** Refund Amount Paise */
+            refund_amount_paise: number | null;
+            /** Cancellation Reason */
+            cancellation_reason: string | null;
         };
         /** PlatformSettings */
         PlatformSettings: {
@@ -1856,6 +2246,14 @@ export interface components {
             confidence?: number | null;
             /** Findings */
             findings?: string[];
+            /** Documents */
+            documents?: components["schemas"]["EvidenceFile"][];
+            /** Operator Documents */
+            operator_documents?: components["schemas"]["EvidenceFile"][];
+            /** Required Documents */
+            required_documents?: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
+            /** Checks */
+            checks?: components["schemas"]["EvidenceCheck"][];
         };
         /** SampleProof */
         SampleProof: {
@@ -1866,8 +2264,17 @@ export interface components {
         };
         /** SessionStarted */
         SessionStarted: {
-            /** Token */
+            /**
+             * Token
+             * @description Signed JWT access token.
+             */
             token: string;
+            /**
+             * Token Type
+             * @default bearer
+             * @constant
+             */
+            token_type: "bearer";
             /**
              * Expires At
              * Format: date-time
@@ -1918,6 +2325,20 @@ export interface components {
             /** Facilities */
             facilities?: string[];
             proof?: components["schemas"]["SampleProof"] | null;
+            /** Documents */
+            documents?: components["schemas"]["StationProof"][];
+        };
+        /** StationProof */
+        StationProof: {
+            /** Filename */
+            filename: string;
+            /** Base64 */
+            base64: string;
+            /**
+             * Document Type
+             * @enum {string}
+             */
+            document_type: "setup_photo" | "installation_photo";
         };
         /** StationReview */
         StationReview: {
@@ -2131,6 +2552,34 @@ export interface components {
             audit_percent: number;
             /** Prior Approvals */
             prior_approvals: number;
+            /** Required Authorized Documents */
+            required_authorized_documents?: ("business_registration" | "signatory_id")[];
+            /** Required Private Documents */
+            required_private_documents?: ("identity_proof" | "property_permission" | "utility_bill")[];
+        };
+        /** WalletSummary */
+        WalletSummary: {
+            /** Pending Paise */
+            pending_paise: number;
+            /** Released Paise */
+            released_paise: number;
+            /** Reserved Paise */
+            reserved_paise: number;
+            /** Redeemable Paise */
+            redeemable_paise: number;
+            /** Paid Paise */
+            paid_paise: number;
+            /** Commission Paise */
+            commission_paise: number;
+            /** Minimum Withdrawal Paise */
+            minimum_withdrawal_paise: number;
+            /**
+             * Payout Destination
+             * @enum {string}
+             */
+            payout_destination: "demo_wallet" | "demo_bank";
+            /** Withdrawals */
+            withdrawals: components["schemas"]["WithdrawalRecord"][];
         };
         /** WithdrawalDecision */
         WithdrawalDecision: {
@@ -2146,6 +2595,46 @@ export interface components {
         WithdrawalInput: {
             /** Amount Paise */
             amount_paise: number;
+        };
+        /** WithdrawalRecord */
+        WithdrawalRecord: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Operator Id
+             * Format: uuid
+             */
+            operator_id: string;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Balance At Request Paise */
+            balance_at_request_paise: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "paid" | "rejected";
+            /**
+             * Payout Destination
+             * @enum {string}
+             */
+            payout_destination: "demo_wallet" | "demo_bank";
+            /** Payout Reference */
+            payout_reference: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
     };
     responses: never;
@@ -2325,6 +2814,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_driver_profile_api_v1_driver_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriverProfile"];
+                };
             };
         };
     };
@@ -2558,6 +3067,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubmissionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listing_evidence_api_v1_operator_stations__station_id__evidence_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                station_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListingEvidence"][];
                 };
             };
             /** @description Validation Error */
@@ -3290,9 +3830,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WalletSummary"];
                 };
             };
         };
@@ -3347,9 +3885,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["AdminWithdrawalRecord"][];
                 };
             };
         };
@@ -3462,7 +3998,73 @@ export interface operations {
             };
         };
     };
+    wallet_entries_api_v1_operator_wallet_entries_get: {
+        parameters: {
+            query?: {
+                state?: ("held" | "released" | "refunded") | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecord"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     payments_api_v1_admin_payments_get: {
+        parameters: {
+            query?: {
+                state?: ("held" | "released" | "refunded") | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecord"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    payment_summary_api_v1_admin_payments_summary_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -3477,9 +4079,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["AdminMoneySummary"];
+                };
+            };
+        };
+    };
+    get_operator_profile_api_v1_operator_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorProfile"];
+                };
+            };
+        };
+    };
+    update_operator_profile_api_v1_operator_profile_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorProfileInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3940,7 +4591,9 @@ export interface operations {
     };
     account_details_api_v1_admin_accounts__account_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                payment_cursor?: string | null;
+            };
             header?: never;
             path: {
                 account_id: string;
@@ -3959,6 +4612,90 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_operator_documents_api_v1_operator_documents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorDocuments"];
+                };
+            };
+        };
+    };
+    upload_operator_document_api_v1_operator_documents__document_type__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_type: ("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill");
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SampleProof"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceFile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_operator_document_api_v1_operator_documents__document_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

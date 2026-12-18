@@ -9,8 +9,8 @@ const navigation = {
 };
 
 const moreNavigation = {
-  driver: [["Favorites", "/driver/favorites"], ["Payment history", "/driver/payments"], ["Complaints", "/driver/complaints"]],
-  operator: [["Complaints", "/operator/complaints"], ["Wallet & Payouts", "/operator/wallet"], ["Reviews", "/operator/reviews"], ["Listing appeals", "/operator/appeals"]],
+  driver: [["Favorites", "/driver/favorites"], ["Payment history", "/driver/payments"], ["Complaints", "/driver/complaints"], ["My profile", "/driver/profile"]],
+  operator: [["Complaints", "/operator/complaints"], ["Wallet & Payouts", "/operator/wallet"], ["Reviews", "/operator/reviews"], ["Listing appeals", "/operator/appeals"], ["Operator profile", "/operator/profile"], ["Verification documents", "/operator/documents"]],
   admin: [["Operators & Stations", "/admin/accounts?role=operator"], ["Users", "/admin/accounts"],
     ["Complaints", "/admin/complaints"], ["Payments & Escrow", "/admin/payments"], ["Withdrawals", "/admin/withdrawals"],
     ["Platform Settings", "/admin/settings"], ["Verification", "/admin/verification"], ["Listing appeals", "/admin/appeals"], ["Audit Log", "/admin/audit"]],

@@ -1,20 +1,20 @@
-from base64 import b64decode
-from binascii import Error as InvalidBase64
 from datetime import time
 from decimal import Decimal
 from typing import Annotated, Literal
-from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from psycopg import sql
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from app.auth import Admin, CurrentAccount, Driver, Operator, require_development
 from app.database import Connection, Db, Row
+from app.evidence import (ChargerProof, DocumentType, EvidenceCheck, EvidenceFile, SampleProof, StationProof,
+                          capture_verification, decode_proof, private_download)
 from app.events import audit, notify, notify_admins
-from app.schemas import VehicleSummary
+from app.schemas import ContactEmail, DriverProfile, VehicleSummary
 
 
 router = APIRouter(tags=["listings"])
@@ -39,11 +39,14 @@ class VehicleInput(BaseModel):
 
 class DriverProfileInput(BaseModel):
     display_name: Name
+    email: ContactEmail | None = None
 
 
-class SampleProof(BaseModel):
-    filename: Name
-    base64: str = Field(min_length=1, max_length=2_796_204)
+def validate_listing_proofs(proof: SampleProof | None, documents: list[StationProof] | list[ChargerProof]) -> None:
+    if proof is not None and documents:
+        raise ValueError("Use categorized documents or the older sample proof for a submission.")
+    if len({document.document_type for document in documents}) != len(documents):
+        raise ValueError("Attach one file per document type.")
 
 
 class StationInput(BaseModel):
@@ -55,6 +58,12 @@ class StationInput(BaseModel):
     longitude: Decimal = Field(ge=-180, le=180, decimal_places=6)
     facilities: list[Name] = Field(default_factory=list, max_length=12)
     proof: SampleProof | None = None
+    documents: list[StationProof] = Field(default_factory=list, max_length=2)
+
+    @model_validator(mode="after")
+    def distinct_documents(self):
+        validate_listing_proofs(self.proof, self.documents)
+        return self
 
 
 class HoursInput(BaseModel):
@@ -80,6 +89,7 @@ class ChargerInput(BaseModel):
     price_per_hour_paise: int = Field(gt=0, le=100_000_000)
     schedule: list[HoursInput] = Field(min_length=1, max_length=28)
     proof: SampleProof | None = None
+    documents: list[ChargerProof] = Field(default_factory=list, max_length=2)
 
     @model_validator(mode="after")
     def disjoint_hours(self):
@@ -87,6 +97,11 @@ class ChargerInput(BaseModel):
         for previous, current in zip(intervals, intervals[1:]):
             if previous.weekday == current.weekday and (previous.closes_at or time.max) > current.opens_at:
                 raise ValueError("Operating intervals on the same day must not overlap.")
+        return self
+
+    @model_validator(mode="after")
+    def distinct_documents(self):
+        validate_listing_proofs(self.proof, self.documents)
         return self
 
 
@@ -116,6 +131,22 @@ class ReviewItem(BaseModel):
     verification_outcome: str | None = None
     confidence: int | None = None
     findings: list[str] = Field(default_factory=list)
+    documents: list[EvidenceFile] = Field(default_factory=list)
+    operator_documents: list[EvidenceFile] = Field(default_factory=list)
+    required_documents: list[DocumentType] = Field(default_factory=list)
+    checks: list[EvidenceCheck] = Field(default_factory=list)
+
+
+class ListingEvidence(BaseModel):
+    id: UUID
+    target: TARGET
+    name: str
+    status: str
+    submitted_at: str
+    verification_outcome: str | None
+    documents: list[EvidenceFile]
+    operator_documents: list[EvidenceFile]
+    required_documents: list[DocumentType]
 
 
 class ReviewDecisionInput(BaseModel):
@@ -129,9 +160,21 @@ class ReviewDecisionInput(BaseModel):
         return self
 
 
+@router.get("/driver/profile")
+def get_driver_profile(driver: Driver, db: Db) -> DriverProfile:
+    row = db.execute("SELECT display_name, phone, email FROM accounts WHERE id = %s", (driver["id"],)).fetchone()
+    return DriverProfile.model_validate(row)
+
+
 @router.patch("/driver/profile", status_code=204)
 def update_driver_profile(payload: DriverProfileInput, driver: Driver, db: Db) -> None:
-    db.execute("UPDATE accounts SET display_name = %s WHERE id = %s", (payload.display_name, driver["id"]))
+    email = payload.email.lower() if payload.email else None
+    try:
+        db.execute("""
+            UPDATE accounts SET display_name = %s, email = CASE WHEN %s THEN %s ELSE email END WHERE id = %s
+        """, (payload.display_name, "email" in payload.model_fields_set, email, driver["id"]))
+    except UniqueViolation as exc:
+        raise HTTPException(409, "That email is already associated with an account.") from exc
     db.commit()
 
 
@@ -164,26 +207,20 @@ def owned_station(db: Connection, operator_id: UUID, station_id: UUID, *, lock: 
     return station
 
 
-def decode_proof(proof: SampleProof) -> bytes:
-    try:
-        content = b64decode(proof.base64, validate=True)
-    except InvalidBase64 as exc:
-        raise HTTPException(422, "The sample file is invalid.") from exc
-    if not 0 < len(content) <= 2 * 1024 * 1024:
-        raise HTTPException(422, "Sample files must be between 1 byte and 2 MB.")
-    return content
-
-
-def save_proof(db: Connection, proof: SampleProof | None, target: TARGET, revision_id: UUID) -> None:
-    if proof is None:
+def save_proofs(db: Connection, proof: SampleProof | None, documents: list[StationProof] | list[ChargerProof],
+                target: TARGET, revision_id: UUID) -> None:
+    if proof is None and not documents:
         return
     require_development()
-    content = decode_proof(proof)
-    db.execute("""
-        INSERT INTO submission_proofs (id, station_revision_id, charger_revision_id, filename, content)
-        VALUES (%s, %s, %s, %s, %s)
-    """, (uuid4(), revision_id if target == "station" else None, revision_id if target == "charger" else None,
-          proof.filename, content))
+    samples = [(document.document_type, document) for document in documents]
+    if proof is not None:
+        samples.append(("legacy_sample", proof))
+    for document_type, sample in samples:
+        db.execute("""
+            INSERT INTO submission_proofs (id, station_revision_id, charger_revision_id, filename, content, document_type)
+            VALUES (%s,%s,%s,%s,%s,%s)
+        """, (uuid4(), revision_id if target == "station" else None, revision_id if target == "charger" else None,
+              sample.filename, decode_proof(sample), document_type))
 
 
 def revision_tables(target: TARGET):
@@ -208,7 +245,7 @@ def next_submission_state(db: Connection, target: TARGET, parent_id: UUID) -> st
     return "resubmitted" if last and last["approval_status"] == "rejected" else "submitted"
 
 
-def submit_station_revision(db: Connection, station_id: UUID, payload: StationInput, state: str) -> None:
+def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID, payload: StationInput, state: str) -> None:
     revision = uuid4()
     db.execute("""
         INSERT INTO station_revisions (id, station_id, name, station_type, address, public_area,
@@ -216,11 +253,11 @@ def submit_station_revision(db: Connection, station_id: UUID, payload: StationIn
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (revision, station_id, payload.name, payload.station_type, payload.address, payload.public_area,
           payload.latitude, payload.longitude, Jsonb(payload.facilities), state))
-    save_proof(db, payload.proof, "station", revision)
-    db.execute("INSERT INTO listing_verifications (id, station_revision_id) VALUES (%s,%s)", (uuid4(), revision))
+    save_proofs(db, payload.proof, payload.documents, "station", revision)
+    capture_verification(db, operator_id, "station", revision)
 
 
-def submit_charger_revision(db: Connection, charger_id: UUID, payload: ChargerInput, state: str) -> None:
+def submit_charger_revision(db: Connection, operator_id: UUID, charger_id: UUID, payload: ChargerInput, state: str) -> None:
     revision = uuid4()
     db.execute("""
         INSERT INTO charger_revisions (id, charger_id, charger_type, connector_type, power_kw,
@@ -228,8 +265,8 @@ def submit_charger_revision(db: Connection, charger_id: UUID, payload: ChargerIn
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
     """, (revision, charger_id, payload.charger_type, payload.connector_type, payload.power_kw,
           payload.price_per_hour_paise, Jsonb([row.model_dump(mode="json") for row in payload.schedule]), state))
-    save_proof(db, payload.proof, "charger", revision)
-    db.execute("INSERT INTO listing_verifications (id, charger_revision_id) VALUES (%s,%s)", (uuid4(), revision))
+    save_proofs(db, payload.proof, payload.documents, "charger", revision)
+    capture_verification(db, operator_id, "charger", revision)
 
 
 @router.post("/operator/stations", status_code=201)
@@ -238,9 +275,9 @@ def create_station(payload: SetupInput, operator: Operator, db: Db) -> Submissio
         raise HTTPException(409, "This operator has no business profile.")
     station, charger = uuid4(), uuid4()
     db.execute("INSERT INTO stations (id, operator_id) VALUES (%s, %s)", (station, operator["id"]))
-    submit_station_revision(db, station, payload.station, "submitted")
+    submit_station_revision(db, operator["id"], station, payload.station, "submitted")
     db.execute("INSERT INTO chargers (id, station_id) VALUES (%s, %s)", (charger, station))
-    submit_charger_revision(db, charger, payload.charger, "submitted")
+    submit_charger_revision(db, operator["id"], charger, payload.charger, "submitted")
     notify_admins(db, f"listing:new:{station}", "A new station and charger need review.", "/admin/reviews")
     db.commit()
     return SubmissionResult(id=station)
@@ -249,7 +286,7 @@ def create_station(payload: SetupInput, operator: Operator, db: Db) -> Submissio
 @router.post("/operator/stations/{station_id}/revisions", status_code=201)
 def revise_station(station_id: UUID, payload: StationInput, operator: Operator, db: Db) -> SubmissionResult:
     owned_station(db, operator["id"], station_id, lock=True)
-    submit_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
+    submit_station_revision(db, operator["id"], station_id, payload, next_submission_state(db, "station", station_id))
     notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
     db.commit()
     return SubmissionResult(id=station_id)
@@ -260,7 +297,7 @@ def add_charger(station_id: UUID, payload: ChargerInput, operator: Operator, db:
     owned_station(db, operator["id"], station_id, lock=True)
     charger = uuid4()
     db.execute("INSERT INTO chargers (id, station_id) VALUES (%s, %s)", (charger, station_id))
-    submit_charger_revision(db, charger, payload, "submitted")
+    submit_charger_revision(db, operator["id"], charger, payload, "submitted")
     notify_admins(db, f"listing:new:{charger}", "A new charger needs review.", "/admin/reviews")
     db.commit()
     return SubmissionResult(id=charger)
@@ -273,10 +310,52 @@ def revise_charger(station_id: UUID, charger_id: UUID, payload: ChargerInput, op
         SELECT id FROM chargers WHERE id = %s AND station_id = %s AND archived_at IS NULL FOR UPDATE
     """, (charger_id, station_id)).fetchone():
         raise HTTPException(404, "Charger not found.")
-    submit_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
+    submit_charger_revision(db, operator["id"], charger_id, payload, next_submission_state(db, "charger", charger_id))
     notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
     db.commit()
     return SubmissionResult(id=charger_id)
+
+
+def attach_review_evidence(db: Connection, rows: list[Row]) -> None:
+    if not rows:
+        return
+    by_revision = {row["id"]: row for row in rows}
+    by_verification = {row["verification_id"]: row for row in rows if row["verification_id"]}
+    for row in rows:
+        row.update(documents=[], operator_documents=[])
+    for proof in db.execute("""
+        SELECT id, coalesce(station_revision_id, charger_revision_id) AS revision_id, filename, document_type, created_at
+        FROM submission_proofs WHERE station_revision_id = ANY(%s) OR charger_revision_id = ANY(%s)
+        ORDER BY created_at, id
+    """, (list(by_revision), list(by_revision))):
+        by_revision[proof["revision_id"]]["documents"].append(EvidenceFile.model_validate(proof))
+    if by_verification:
+        for proof in db.execute("""
+            SELECT assignment.verification_id, d.id, d.filename, d.document_type, d.created_at
+            FROM verification_operator_documents assignment JOIN operator_documents d ON d.id = assignment.document_id
+            WHERE assignment.verification_id = ANY(%s) ORDER BY d.created_at, d.id
+        """, (list(by_verification),)):
+            by_verification[proof["verification_id"]]["operator_documents"].append(EvidenceFile.model_validate(proof))
+
+
+@router.get("/operator/stations/{station_id}/evidence")
+def listing_evidence(station_id: UUID, operator: Operator, db: Db) -> list[ListingEvidence]:
+    owned_station(db, operator["id"], station_id)
+    rows = db.execute("""
+        SELECT r.id, 'station' AS target, r.name, r.approval_status AS status, r.created_at,
+               v.id AS verification_id, v.outcome AS verification_outcome,
+               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents
+        FROM station_revisions r LEFT JOIN listing_verifications v ON v.station_revision_id = r.id
+        WHERE r.station_id = %s
+        UNION ALL
+        SELECT r.id, 'charger', concat(r.connector_type, ' charger'), r.approval_status, r.created_at,
+               v.id, v.outcome, coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb)
+        FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
+        LEFT JOIN listing_verifications v ON v.charger_revision_id = r.id
+        WHERE c.station_id = %s ORDER BY created_at DESC, id DESC
+    """, (station_id, station_id)).fetchall()
+    attach_review_evidence(db, rows)
+    return [ListingEvidence(**row, submitted_at=row["created_at"].isoformat()) for row in rows]
 
 
 @router.get("/admin/reviews")
@@ -285,11 +364,12 @@ def review_queue(_: Admin, db: Db) -> list[ReviewItem]:
         SELECT r.id, 'station' AS target, r.name, o.name AS operator_name, r.approval_status AS status,
                r.created_at, jsonb_build_object('Type', r.station_type, 'Address', r.address,
                      'Coordinates', concat(r.latitude, ', ', r.longitude)) AS details,
-               p.id AS proof_id, p.filename, v.outcome AS verification_outcome, v.confidence,
-               coalesce(v.findings, '[]'::jsonb) AS findings
+               v.id AS verification_id, v.outcome AS verification_outcome, v.confidence,
+               coalesce(v.findings, '[]'::jsonb) AS findings,
+               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents,
+               coalesce(v.checks, '[]'::jsonb) AS checks
         FROM station_revisions r JOIN stations s ON s.id = r.station_id
         JOIN operator_profiles o ON o.account_id = s.operator_id
-        LEFT JOIN submission_proofs p ON p.station_revision_id = r.id
         LEFT JOIN listing_verifications v ON v.station_revision_id = r.id
         WHERE s.archived_at IS NULL AND r.approval_status = ANY(%s) AND v.outcome IS DISTINCT FROM 'pending'
         UNION ALL
@@ -297,21 +377,20 @@ def review_queue(_: Admin, db: Db) -> list[ReviewItem]:
                r.approval_status, r.created_at,
                jsonb_build_object('Connector', r.connector_type, 'Charger', concat(r.charger_type, ' · ', r.power_kw, ' kW'),
                                   'Hourly rate', concat('₹', to_char(r.price_per_hour_paise / 100.0, 'FM999999990.00'))),
-               p.id, p.filename, v.outcome, v.confidence, coalesce(v.findings, '[]'::jsonb)
+               v.id, v.outcome, v.confidence, coalesce(v.findings, '[]'::jsonb),
+               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb), coalesce(v.checks, '[]'::jsonb)
         FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
         JOIN stations s ON s.id = c.station_id JOIN operator_profiles o ON o.account_id = s.operator_id
         JOIN LATERAL (SELECT name FROM station_revisions WHERE station_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) sr ON true
-        LEFT JOIN submission_proofs p ON p.charger_revision_id = r.id
         LEFT JOIN listing_verifications v ON v.charger_revision_id = r.id
         WHERE s.archived_at IS NULL AND c.archived_at IS NULL AND r.approval_status = ANY(%s)
           AND v.outcome IS DISTINCT FROM 'pending'
         ORDER BY created_at, id
-    """, (list(REVIEW_STATES), list(REVIEW_STATES)))
-    return [
-        ReviewItem(**row, submitted_at=row["created_at"].isoformat(),
-                   proof=ProofSummary(id=row["proof_id"], filename=row["filename"]) if row["proof_id"] else None)
-        for row in rows
-    ]
+    """, (list(REVIEW_STATES), list(REVIEW_STATES))).fetchall()
+    attach_review_evidence(db, rows)
+    return [ReviewItem(**row, submitted_at=row["created_at"].isoformat(),
+                       proof=ProofSummary(id=row["documents"][0].id, filename=row["documents"][0].filename)
+                       if row["documents"] else None) for row in rows]
 
 
 @router.get("/listing-proofs/{proof_id}", response_class=Response)
@@ -326,11 +405,7 @@ def download_proof(proof_id: UUID, account: CurrentAccount, db: Db) -> Response:
     """, (proof_id, account["role"], account["role"], account["id"])).fetchone()
     if proof is None:
         raise HTTPException(404, "Proof not found.")
-    return Response(
-        content=proof["content"], media_type="application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(proof['filename'], safe='')}",
-                 "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
-    )
+    return private_download(proof)
 
 
 @router.post("/admin/reviews/{target}/{revision_id}", status_code=204)

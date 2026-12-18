@@ -7,8 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 Role = Literal["driver", "operator", "admin"]
+PayoutDestination = Literal["demo_wallet", "demo_bank"]
 Phone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+[1-9][0-9]{7,14}$")]
 Email = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+ContactEmail = Annotated[str, StringConstraints(strip_whitespace=True, max_length=254,
+                                                pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+DemoOperatorPhone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+919000001[0-9]{3}$")]
 
 
 class OtpStart(BaseModel):
@@ -40,9 +44,25 @@ class Identity(BaseModel):
 
 
 class SessionStarted(BaseModel):
-    token: str
+    token: str = Field(description="Signed JWT access token.")
+    token_type: Literal["bearer"] = "bearer"
     expires_at: datetime
     account: Identity
+
+
+class DriverProfile(BaseModel):
+    display_name: str
+    phone: str
+    email: str | None
+
+
+class OperatorProfile(BaseModel):
+    display_name: str
+    company: str
+    operator_type: Literal["authorized", "private"]
+    phone: str | None
+    email: str
+    payout_destination: PayoutDestination
 
 
 class VehicleSummary(BaseModel):
@@ -106,6 +126,7 @@ class AdminMoneySummary(BaseModel):
     held_paise: int
     commission_paise: int
     paid_out_paise: int
+    refunded_paise: int
 
 
 class VerificationActivity(BaseModel):

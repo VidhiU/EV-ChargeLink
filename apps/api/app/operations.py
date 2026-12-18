@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, StringConstraints
 from urllib.parse import quote
 
@@ -10,8 +10,9 @@ from app.auth import Admin, CurrentAccount, Driver, Operator
 from app.bookings import driver_booking
 from app.database import Connection, Db, Row
 from app.events import audit, notify, notify_admins
-from app.listings import SampleProof, decode_proof, owned_station
-from app.schemas import AdminMoneySummary
+from app.evidence import SampleProof, decode_proof
+from app.listings import owned_station
+from app.schemas import AdminMoneySummary, PayoutDestination
 
 router = APIRouter(tags=["operations"])
 Remark = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
@@ -45,6 +46,56 @@ class WithdrawalInput(BaseModel):
 class WithdrawalDecision(BaseModel):
     action: Literal["paid", "rejected"]
     reason: Remark
+
+
+class WithdrawalRecord(BaseModel):
+    id: UUID
+    operator_id: UUID
+    amount_paise: int
+    balance_at_request_paise: int
+    status: Literal["requested", "paid", "rejected"]
+    payout_destination: PayoutDestination
+    payout_reference: str | None
+    reason: str | None
+    decided_by: UUID | None
+    decided_at: datetime | None
+    created_at: datetime
+
+
+class AdminWithdrawalRecord(WithdrawalRecord):
+    operator_name: str
+
+
+EscrowState = Literal["held", "released", "refunded"]
+
+
+class PaymentRecord(BaseModel):
+    id: UUID
+    status: str
+    station_name: str
+    operator_id: UUID
+    operator_name: str
+    amount_paise: int
+    commission_paise: int
+    operator_share_paise: int
+    confirmed_at: datetime
+    settled_at: datetime | None
+    escrow_status: EscrowState
+    refunded_at: datetime | None
+    refund_amount_paise: int | None
+    cancellation_reason: str | None
+
+
+class WalletSummary(BaseModel):
+    pending_paise: int
+    released_paise: int
+    reserved_paise: int
+    redeemable_paise: int
+    paid_paise: int
+    commission_paise: int
+    minimum_withdrawal_paise: int
+    payout_destination: PayoutDestination
+    withdrawals: list[WithdrawalRecord]
 
 
 class PlatformSettings(BaseModel):
@@ -198,14 +249,20 @@ def complaint_access(actor: Row) -> tuple:
 
 @router.get("/complaints")
 def complaints(actor: CurrentAccount, db: Db, booking_id: UUID | None = None, station_id: UUID | None = None) -> list[dict]:
+    return complaint_records(db, actor, booking_id=booking_id, station_id=station_id)
+
+
+def complaint_records(db: Connection, actor: Row, *, booking_id: UUID | None = None,
+                      station_id: UUID | None = None, driver_id: UUID | None = None) -> list[dict]:
     limit = 100
     if station_id is not None and actor["role"] == "operator":
         owned_station(db, actor["id"], station_id)
         limit = None
     rows = db.execute(COMPLAINT_DETAILS + """
         WHERE q.booking_id = coalesce(%s, q.booking_id) AND t.id = coalesce(%s, t.id)
+          AND b.driver_id = coalesce(%s, b.driver_id)
     """ + COMPLAINT_ACCESS + " ORDER BY q.created_at DESC, q.id DESC LIMIT %s",
-        (booking_id, station_id, *complaint_access(actor), limit)).fetchall()
+        (booking_id, station_id, driver_id, *complaint_access(actor), limit)).fetchall()
     by_complaint = {}
     for row in rows:
         row["events"] = []
@@ -331,18 +388,21 @@ def wallet_totals(db: Connection, operator_id: UUID) -> Row:
 
 
 @router.get("/operator/wallet")
-def wallet(operator: Operator, db: Db) -> dict:
+def wallet(operator: Operator, db: Db) -> WalletSummary:
     totals = wallet_totals(db, operator["id"])
     rows = db.execute("SELECT * FROM withdrawals WHERE operator_id = %s ORDER BY created_at DESC LIMIT 100",
                       (operator["id"],)).fetchall()
     minimum = db.execute("SELECT minimum_withdrawal_paise FROM platform_settings WHERE id").fetchone()
-    return {**totals, **minimum, "withdrawals": rows}
+    profile = db.execute("SELECT payout_destination FROM operator_profiles WHERE account_id = %s", (operator["id"],)).fetchone()
+    if profile is None:
+        raise HTTPException(404, "Operator profile not found.")
+    return WalletSummary(**totals, **minimum, **profile, withdrawals=rows)
 
 
 @router.post("/operator/withdrawals", status_code=201)
 def request_withdrawal(payload: WithdrawalInput, operator: Operator, db: Db) -> dict:
     owner = operator["id"]
-    profile = db.execute("SELECT account_id FROM operator_profiles WHERE account_id = %s FOR UPDATE", (owner,)).fetchone()
+    profile = db.execute("SELECT payout_destination FROM operator_profiles WHERE account_id = %s FOR UPDATE", (owner,)).fetchone()
     if not profile:
         raise HTTPException(409, "An operator profile is required.")
     balance = wallet_totals(db, owner)["redeemable_paise"]
@@ -350,15 +410,17 @@ def request_withdrawal(payload: WithdrawalInput, operator: Operator, db: Db) -> 
     if not minimum <= payload.amount_paise <= balance:
         raise HTTPException(409, "The amount must meet the minimum and fit your redeemable balance.")
     request_id = uuid4()
-    db.execute("INSERT INTO withdrawals (id, operator_id, amount_paise, balance_at_request_paise) VALUES (%s,%s,%s,%s)",
-               (request_id, owner, payload.amount_paise, balance))
+    db.execute("""
+        INSERT INTO withdrawals (id, operator_id, amount_paise, balance_at_request_paise, payout_destination)
+        VALUES (%s,%s,%s,%s,%s)
+    """, (request_id, owner, payload.amount_paise, balance, profile["payout_destination"]))
     notify_admins(db, f"withdrawal:{request_id}", "A new test withdrawal is ready for review.", "/admin/withdrawals")
     db.commit()
     return {"id": str(request_id)}
 
 
 @router.get("/admin/withdrawals")
-def withdrawals(_: Admin, db: Db) -> list[dict]:
+def withdrawals(_: Admin, db: Db) -> list[AdminWithdrawalRecord]:
     return db.execute("""
         SELECT w.*, o.name AS operator_name FROM withdrawals w JOIN operator_profiles o ON o.account_id = w.operator_id
         ORDER BY (w.status = 'requested') DESC, w.created_at DESC LIMIT 200
@@ -368,9 +430,10 @@ def withdrawals(_: Admin, db: Db) -> list[dict]:
 @router.post("/admin/withdrawals/{request_id}", status_code=204)
 def decide_withdrawal(request_id: UUID, payload: WithdrawalDecision, admin: Admin, db: Db) -> None:
     row = db.execute("""
-        UPDATE withdrawals SET status = %s, reason = %s, decided_by = %s, decided_at = now()
+        UPDATE withdrawals SET status = %s, reason = %s, decided_by = %s, decided_at = now(), payout_reference = %s
         WHERE id = %s AND status = 'requested' RETURNING operator_id
-    """, (payload.action, payload.reason, admin["id"], request_id)).fetchone()
+    """, (payload.action, payload.reason, admin["id"], f"DEMO-{request_id}" if payload.action == "paid" else None,
+          request_id)).fetchone()
     if not row:
         raise HTTPException(409, "This withdrawal has already been processed or is unavailable.")
     notify(db, row["operator_id"], f"withdrawal:{request_id}:{payload.action}",
@@ -404,25 +467,52 @@ def audit_log(_: Admin, db: Db) -> list[dict]:
     """).fetchall()
 
 
-@router.get("/admin/payments")
-def payments(_: Admin, db: Db) -> list[dict]:
-    return db.execute("""
+PAYMENT_RECORDS = """
         SELECT b.id, b.status, b.amount_paise, b.commission_paise, b.confirmed_at, b.cancellation_reason,
+               b.amount_paise - b.commission_paise AS operator_share_paise, b.settled_at,
                b.snapshot->>'station_name' AS station_name, t.operator_id, o.name AS operator_name,
                CASE WHEN r.booking_id IS NOT NULL THEN 'refunded' WHEN b.status = 'completed' THEN 'released'
-                    ELSE 'held' END AS escrow_status, r.created_at AS refunded_at
+                    ELSE 'held' END AS escrow_status, r.created_at AS refunded_at, r.amount_paise AS refund_amount_paise
         FROM bookings b JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id
         JOIN stations t ON t.id = c.station_id JOIN operator_profiles o ON o.account_id = t.operator_id
         LEFT JOIN booking_refunds r ON r.booking_id = b.id
-        WHERE b.confirmed_at IS NOT NULL ORDER BY b.confirmed_at DESC LIMIT 250
-    """).fetchall()
+        WHERE b.confirmed_at IS NOT NULL
+"""
+
+
+def payment_records(db: Connection, operator_id: UUID | None, state: EscrowState | None,
+                    limit: int, offset: int) -> list[PaymentRecord]:
+    return [PaymentRecord.model_validate(row) for row in db.execute("SELECT * FROM (" + PAYMENT_RECORDS + """
+        ) payments WHERE operator_id = coalesce(%s, operator_id) AND escrow_status = coalesce(%s, escrow_status)
+        ORDER BY confirmed_at DESC, id DESC LIMIT %s OFFSET %s
+    """, (operator_id, state, limit, offset))]
+
+
+@router.get("/operator/wallet/entries")
+def wallet_entries(operator: Operator, db: Db, state: EscrowState | None = None,
+                   limit: Annotated[int, Query(ge=1, le=250)] = 25,
+                   offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0) -> list[PaymentRecord]:
+    return payment_records(db, operator["id"], state, limit, offset)
+
+
+@router.get("/admin/payments")
+def payments(_: Admin, db: Db, state: EscrowState | None = None,
+             limit: Annotated[int, Query(ge=1, le=250)] = 250,
+             offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0) -> list[PaymentRecord]:
+    return payment_records(db, None, state, limit, offset)
+
+
+@router.get("/admin/payments/summary")
+def payment_summary(_: Admin, db: Db) -> AdminMoneySummary:
+    return platform_money(db)
 
 
 def platform_money(db: Connection) -> AdminMoneySummary:
     row = db.execute("""
         SELECT coalesce(sum(b.amount_paise) FILTER (WHERE b.status = 'confirmed'), 0) AS held_paise,
                coalesce(sum(b.commission_paise) FILTER (WHERE b.status = 'completed'), 0) AS commission_paise,
-               (SELECT coalesce(sum(amount_paise), 0) FROM withdrawals WHERE status = 'paid') AS paid_out_paise
+               (SELECT coalesce(sum(amount_paise), 0) FROM withdrawals WHERE status = 'paid') AS paid_out_paise,
+               (SELECT coalesce(sum(amount_paise), 0) FROM booking_refunds) AS refunded_paise
         FROM bookings b
         WHERE b.status IN ('confirmed', 'completed')
           AND NOT EXISTS (SELECT 1 FROM booking_refunds r WHERE r.booking_id = b.id)

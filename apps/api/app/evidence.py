@@ -1,0 +1,187 @@
+from base64 import b64decode
+from binascii import Error as InvalidBase64
+from datetime import datetime
+from typing import Annotated, Literal, get_args
+from urllib.parse import quote
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, HTTPException, Response
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field, StringConstraints
+
+from app.auth import CurrentAccount, Operator, require_development
+from app.database import Connection, Db, Row
+
+router = APIRouter(tags=["verification evidence"])
+
+CompanyDocument = Literal["business_registration", "signatory_id"]
+HostDocument = Literal["identity_proof", "property_permission", "utility_bill"]
+OperatorDocumentType = CompanyDocument | HostDocument
+StationDocument = Literal["setup_photo", "installation_photo"]
+ChargerDocument = Literal["charger_datasheet", "charger_photo"]
+DocumentType = OperatorDocumentType | StationDocument | ChargerDocument | Literal["legacy_sample"]
+Target = Literal["station", "charger"]
+COMPANY_DOCUMENTS = get_args(CompanyDocument)
+HOST_DOCUMENTS = get_args(HostDocument)
+STATION_DOCUMENTS = get_args(StationDocument)
+CHARGER_DOCUMENTS = get_args(ChargerDocument)
+
+DOCUMENT_LABELS = {
+    "business_registration": "Business registration or license",
+    "signatory_id": "Authorized signatory ID",
+    "identity_proof": "Identity proof",
+    "property_permission": "Property ownership or permission proof",
+    "utility_bill": "Recent utility bill",
+    "setup_photo": "Charging setup photo",
+    "installation_photo": "Installation photo",
+    "charger_datasheet": "Charger specification or datasheet",
+    "charger_photo": "Charger and connector photo",
+    "legacy_sample": "Uncategorized sample proof",
+}
+
+
+class SampleProof(BaseModel):
+    filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    base64: str = Field(min_length=1, max_length=2_796_204)
+
+
+class StationProof(SampleProof):
+    document_type: StationDocument
+
+
+class ChargerProof(SampleProof):
+    document_type: ChargerDocument
+
+
+class EvidenceFile(BaseModel):
+    id: UUID
+    filename: str
+    document_type: DocumentType
+    created_at: datetime
+
+
+class OperatorDocumentRecord(EvidenceFile):
+    is_current: bool
+    verification_outcome: str | None
+    checked_at: datetime | None
+
+
+class DocumentPolicy(BaseModel):
+    allowed_documents: list[OperatorDocumentType]
+    required_documents: list[OperatorDocumentType]
+    station_documents: list[StationDocument] = Field(default_factory=lambda: list(STATION_DOCUMENTS))
+    charger_documents: list[ChargerDocument] = Field(default_factory=lambda: list(CHARGER_DOCUMENTS))
+
+
+class OperatorDocuments(BaseModel):
+    policy: DocumentPolicy
+    documents: list[OperatorDocumentRecord]
+
+
+class EvidenceCheck(BaseModel):
+    document_id: UUID | None
+    document_type: DocumentType
+    source: Literal["profile", "listing"]
+    outcome: Literal["pass", "fail", "manual", "error", "missing", "duplicate"]
+    confidence: int | None
+    risk: Literal["low", "medium", "high"]
+    explanation: str
+
+
+def decode_proof(proof: SampleProof) -> bytes:
+    try:
+        content = b64decode(proof.base64, validate=True)
+    except InvalidBase64 as exc:
+        raise HTTPException(422, "The sample file is invalid.") from exc
+    if not 0 < len(content) <= 2 * 1024 * 1024:
+        raise HTTPException(422, "Sample files must be between 1 byte and 2 MB.")
+    return content
+
+
+def allowed_operator_documents(operator_type: str) -> tuple:
+    return COMPANY_DOCUMENTS if operator_type == "authorized" else HOST_DOCUMENTS
+
+
+def document_policy(operator_type: str, rules: Row) -> DocumentPolicy:
+    required = rules["required_authorized_documents" if operator_type == "authorized" else "required_private_documents"]
+    return DocumentPolicy(allowed_documents=list(allowed_operator_documents(operator_type)), required_documents=required)
+
+
+def operator_documents(db: Connection, operator_id: UUID) -> OperatorDocuments:
+    profile = db.execute("SELECT operator_type FROM operator_profiles WHERE account_id = %s", (operator_id,)).fetchone()
+    if profile is None:
+        raise HTTPException(404, "Operator profile not found.")
+    policy = document_policy(profile["operator_type"], db.execute("SELECT * FROM verification_settings WHERE id").fetchone())
+    documents = db.execute("""
+        SELECT d.id, d.document_type, d.filename, d.is_current, d.created_at,
+               result.verification_outcome, result.checked_at
+        FROM operator_documents d LEFT JOIN LATERAL (
+            SELECT check_item->>'outcome' AS verification_outcome, v.completed_at AS checked_at
+            FROM verification_operator_documents assignment JOIN listing_verifications v ON v.id = assignment.verification_id
+            CROSS JOIN LATERAL jsonb_array_elements(v.checks) AS check_item
+            WHERE assignment.document_id = d.id AND check_item->>'document_id' = d.id::text
+            ORDER BY v.completed_at DESC, v.id DESC LIMIT 1
+        ) result ON true
+        WHERE d.operator_id = %s ORDER BY d.is_current DESC, d.created_at DESC, d.id DESC
+    """, (operator_id,)).fetchall()
+    return OperatorDocuments(policy=policy, documents=documents)
+
+
+@router.get("/operator/documents")
+def get_operator_documents(operator: Operator, db: Db) -> OperatorDocuments:
+    return operator_documents(db, operator["id"])
+
+
+@router.post("/operator/documents/{document_type}", status_code=201)
+def upload_operator_document(document_type: OperatorDocumentType, payload: SampleProof, operator: Operator, db: Db) -> EvidenceFile:
+    require_development()
+    profile = db.execute("SELECT operator_type FROM operator_profiles WHERE account_id = %s FOR UPDATE", (operator["id"],)).fetchone()
+    if profile is None:
+        raise HTTPException(404, "Operator profile not found.")
+    if document_type not in allowed_operator_documents(profile["operator_type"]):
+        raise HTTPException(422, "Select a document type for your operator account.")
+    content = decode_proof(payload)
+    db.execute("UPDATE operator_documents SET is_current = false WHERE operator_id = %s AND document_type = %s AND is_current",
+               (operator["id"], document_type))
+    row = db.execute("""
+        INSERT INTO operator_documents (id, operator_id, document_type, filename, content)
+        VALUES (%s,%s,%s,%s,%s) RETURNING id, document_type, filename, created_at
+    """, (uuid4(), operator["id"], document_type, payload.filename, content)).fetchone()
+    db.commit()
+    return EvidenceFile.model_validate(row)
+
+
+def private_download(proof: Row) -> Response:
+    return Response(proof["content"], media_type="application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(proof['filename'], safe='')}",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+    })
+
+
+@router.get("/operator-documents/{document_id}", response_class=Response)
+def download_operator_document(document_id: UUID, account: CurrentAccount, db: Db) -> Response:
+    document = db.execute("""
+        SELECT filename, content FROM operator_documents
+        WHERE id = %s AND (%s = 'admin' OR (%s = 'operator' AND operator_id = %s))
+    """, (document_id, account["role"], account["role"], account["id"])).fetchone()
+    if document is None:
+        raise HTTPException(404, "Document not found.")
+    return private_download(document)
+
+
+def capture_verification(db: Connection, operator_id: UUID, target: Target, revision_id: UUID) -> None:
+    profile = db.execute("SELECT operator_type FROM operator_profiles WHERE account_id = %s FOR SHARE", (operator_id,)).fetchone()
+    rules = db.execute("SELECT * FROM verification_settings WHERE id FOR SHARE").fetchone()
+    policy = document_policy(profile["operator_type"], rules)
+    required = policy.station_documents if target == "station" else policy.charger_documents
+    snapshot = {**rules, "required_documents": [*policy.required_documents, *required]}
+    verification = uuid4()
+    db.execute("""
+        INSERT INTO listing_verifications (id, station_revision_id, charger_revision_id, rules_snapshot, model_version)
+        VALUES (%s,%s,%s,%s,'synthetic-fixture-v2')
+    """, (verification, revision_id if target == "station" else None, revision_id if target == "charger" else None,
+          Jsonb(snapshot)))
+    db.execute("""
+        INSERT INTO verification_operator_documents (verification_id, document_id)
+        SELECT %s, id FROM operator_documents WHERE operator_id = %s AND is_current
+    """, (verification, operator_id))

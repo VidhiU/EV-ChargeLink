@@ -23,7 +23,11 @@ export function StationFields({ station, offerProof }: { station?: Schema["Stati
           {amenities.map((name) => <label key={name}><input type="checkbox" name="facilities" value={name} defaultChecked={station?.facilities.includes(name)} />{name}</label>)}
         </div>
       </fieldset>
-      {offerProof && <label className="field-label">Station sample proof (optional)<input className="field" type="file" name="station_proof" /></label>}
+      {offerProof && <fieldset className="form-fields"><legend className="field-label">Station verification documents</legend>
+        <label className="field-label">Charging setup photo (sample)<input className="field" type="file" name="setup_photo" /></label>
+        <label className="field-label">Installation photo (sample)<input className="field" type="file" name="installation_photo" /></label>
+        <p className="muted">Both samples are needed for automatic demo verification.</p>
+      </fieldset>}
     </>
   );
 }
@@ -40,7 +44,11 @@ export function ChargerFields({ charger, offerProof }: { charger?: Schema["Charg
         <label className="field-label">Hourly Rate (₹)<input className="field" name="price" type="number" step=".01" min=".01" defaultValue={charger ? charger.price_per_hour_paise / 100 : undefined} required /></label>
       </div>
       <ScheduleFields schedule={charger?.schedule} />
-      {offerProof && <label className="field-label">Charger sample proof (optional)<input className="field" type="file" name="charger_proof" /></label>}
+      {offerProof && <fieldset className="form-fields"><legend className="field-label">Charger verification documents</legend>
+        <label className="field-label">Charger specification or datasheet (sample)<input className="field" type="file" name="charger_datasheet" /></label>
+        <label className="field-label">Charger and connector photo (sample)<input className="field" type="file" name="charger_photo" /></label>
+        <p className="muted">Both samples are needed for automatic demo verification.</p>
+      </fieldset>}
     </>
   );
 }

@@ -4,12 +4,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
+from psycopg.errors import UniqueViolation
 
 from app.auth import Admin, CurrentAccount, Driver, Operator
 from app.bookings import BOOKING_DETAILS, PUBLIC_CATALOG
 from app.database import Connection, Db
-from app.listings import VehicleInput, owned_station
-from app.schemas import VehicleSummary
+from app.evidence import operator_documents
+from app.listings import Name, VehicleInput, owned_station
+from app.operations import complaint_records
+from app.schemas import OperatorProfile, PayoutDestination, Phone, VehicleSummary
 
 router = APIRouter(tags=["accounts and engagement"])
 PaymentActivityKind = Literal["payment", "declined", "refund"]
@@ -77,6 +80,44 @@ class AccountDirectoryEntry(BaseModel):
     station_count: int
     account_status: AccountStatus
     verification_status: ListingVerification | None
+    vehicle_count: int
+    booking_count: int
+
+
+class OperatorProfileInput(BaseModel):
+    display_name: Name
+    company: Name
+    phone: Phone | None = None
+    payout_destination: PayoutDestination
+
+
+@router.get("/operator/profile")
+def get_operator_profile(operator: Operator, db: Db) -> OperatorProfile:
+    row = db.execute("""
+        SELECT a.display_name, a.phone, a.email, o.name AS company, o.operator_type, o.payout_destination
+        FROM accounts a JOIN operator_profiles o ON o.account_id = a.id WHERE a.id = %s
+    """, (operator["id"],)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Operator profile not found.")
+    return OperatorProfile.model_validate(row)
+
+
+@router.patch("/operator/profile", status_code=204)
+def update_operator_profile(payload: OperatorProfileInput, operator: Operator, db: Db) -> None:
+    if (operator["demo_only"] and payload.phone
+            and not (payload.phone.startswith("+919000001") and len(payload.phone) == 13)):
+        raise HTTPException(422, "Use a synthetic operator number such as +919000001001.")
+    try:
+        db.execute("UPDATE accounts SET display_name = %s, phone = %s WHERE id = %s",
+                   (payload.display_name, payload.phone, operator["id"]))
+    except UniqueViolation as exc:
+        raise HTTPException(409, "That phone number is already associated with an account.") from exc
+    profile = db.execute("""
+        UPDATE operator_profiles SET name = %s, payout_destination = %s WHERE account_id = %s RETURNING account_id
+    """, (payload.company, payload.payout_destination, operator["id"])).fetchone()
+    if profile is None:
+        raise HTTPException(404, "Operator profile not found.")
+    db.commit()
 
 
 @router.patch("/driver/vehicles/{vehicle_id}")
@@ -232,6 +273,10 @@ def driver_payments(driver: Driver, db: Db) -> list[dict]:
 
 @router.get("/driver/payments/activity")
 def driver_payment_activity(driver: Driver, db: Db, filters: Annotated[PaymentHistoryFilters, Query()]) -> PaymentActivityPage:
+    return payment_activity(db, driver["id"], filters)
+
+
+def payment_activity(db: Connection, driver_id: UUID, filters: PaymentHistoryFilters) -> PaymentActivityPage:
     if filters.from_date and filters.to_date and filters.from_date > filters.to_date:
         raise HTTPException(422, "The end date must be on or after the start date.")
     try:
@@ -266,7 +311,7 @@ def driver_payment_activity(driver: Driver, db: Db, filters: Annotated[PaymentHi
           AND (%(before_at)s::timestamptz IS NULL OR (occurred_at, kind, id) < (%(before_at)s, %(before_kind)s, %(before_id)s))
         ORDER BY occurred_at DESC, kind DESC, id DESC LIMIT %(limit)s
     """, {
-        "driver": driver["id"], "kind": filters.kind, "from_date": filters.from_date, "to_date": filters.to_date,
+        "driver": driver_id, "kind": filters.kind, "from_date": filters.from_date, "to_date": filters.to_date,
         "before_at": cursor.occurred_at if cursor else None, "before_kind": cursor.kind if cursor else None,
         "before_id": cursor.id if cursor else None, "limit": PAYMENT_PAGE_SIZE + 1,
     }).fetchall()
@@ -295,7 +340,9 @@ DIRECTORY_FIELDS = """
     a.id, a.role, a.display_name, a.email, a.phone, a.created_at, a.disabled_at,
     o.name AS company, o.operator_type, coalesce(listings.station_count, 0) AS station_count,
     CASE WHEN a.disabled_at IS NULL THEN 'active' ELSE 'disabled' END AS account_status,
-    listings.verification_status
+    listings.verification_status,
+    (SELECT count(*) FROM vehicles v WHERE v.driver_id = a.id AND v.archived_at IS NULL) AS vehicle_count,
+    (SELECT count(*) FROM bookings b WHERE b.driver_id = a.id) AS booking_count
 """
 DIRECTORY_ACCOUNTS = """
     FROM accounts a LEFT JOIN operator_profiles o ON o.account_id = a.id
@@ -339,7 +386,8 @@ def account_directory(
 
 
 @router.get("/admin/accounts/{account_id}")
-def account_details(account_id: UUID, _: Admin, db: Db) -> dict:
+def account_details(account_id: UUID, admin: Admin, db: Db,
+                    payment_cursor: Annotated[str | None, Query(max_length=200)] = None) -> dict:
     account = db.execute("SELECT " + DIRECTORY_FIELDS + DIRECTORY_ACCOUNTS +
                          " WHERE a.id = %s AND a.role IN ('driver','operator')", (account_id,)).fetchone()
     if not account:
@@ -352,7 +400,12 @@ def account_details(account_id: UUID, _: Admin, db: Db) -> dict:
         account["bookings"] = db.execute(BOOKING_DETAILS + """
             WHERE b.driver_id = %s ORDER BY s.starts_at DESC LIMIT 100
         """, (account_id,)).fetchall()
+        account["payments"] = payment_activity(db, account_id, PaymentHistoryFilters(cursor=payment_cursor))
+        account["complaints"] = complaint_records(db, admin, driver_id=account_id)
     else:
+        account["payout_destination"] = db.execute("SELECT payout_destination FROM operator_profiles WHERE account_id = %s",
+                                                    (account_id,)).fetchone()["payout_destination"]
+        account["profile_documents"] = operator_documents(db, account_id)
         account["stations"] = db.execute("""
             SELECT s.id, s.availability_status, s.archived_at, r.name, r.address, r.approval_status,
                    (SELECT published.id FROM station_revisions published WHERE published.station_id = s.id AND published.is_published) AS published_revision_id,
@@ -380,14 +433,19 @@ def account_details(account_id: UUID, _: Admin, db: Db) -> dict:
         """, (account_id, list(stations))):
             stations[row["station_id"]]["chargers"].append(row)
         for row in db.execute("""
-            SELECT p.id, s.id AS station_id, p.filename, p.created_at,
+            SELECT p.id, s.id AS station_id, p.filename, p.document_type, p.created_at,
                    CASE WHEN sr.id IS NOT NULL THEN 'station' ELSE 'charger' END AS target,
-                   cr.connector_type, v.outcome, v.confidence, v.findings, v.completed_at
+                   cr.connector_type, coalesce(check_item->>'outcome', v.outcome) AS outcome,
+                   coalesce((check_item->>'confidence')::int, v.confidence) AS confidence,
+                   CASE WHEN check_item IS NULL THEN v.findings ELSE jsonb_build_array(check_item->>'explanation') END AS findings,
+                   v.completed_at
             FROM submission_proofs p LEFT JOIN station_revisions sr ON sr.id = p.station_revision_id
             LEFT JOIN charger_revisions cr ON cr.id = p.charger_revision_id
             LEFT JOIN chargers c ON c.id = cr.charger_id
             JOIN stations s ON s.id = coalesce(sr.station_id, c.station_id)
             LEFT JOIN listing_verifications v ON v.station_revision_id = sr.id OR v.charger_revision_id = cr.id
+            LEFT JOIN LATERAL (SELECT item AS check_item FROM jsonb_array_elements(v.checks) AS item
+                              WHERE item->>'document_id' = p.id::text LIMIT 1) checked ON true
             WHERE s.operator_id = %s AND s.id = ANY(%s) ORDER BY p.created_at DESC, p.id DESC
         """, (account_id, list(stations))):
             stations[row["station_id"]]["evidence"].append(row)

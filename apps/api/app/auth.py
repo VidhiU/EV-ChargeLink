@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from hashlib import sha256
 from os import getenv
 from secrets import compare_digest, token_urlsafe
@@ -7,16 +7,19 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jwt import InvalidTokenError
 from pwdlib import PasswordHash
 from pydantic import BaseModel, StringConstraints
+from psycopg.errors import UniqueViolation
 
 from app.database import Connection, Db, Row
-from app.schemas import Identity, OtpStart, OtpStarted, OtpVerify, PasswordLogin, Role, SessionStarted
+from app.schemas import DemoOperatorPhone, Identity, OtpStart, OtpStarted, OtpVerify, PasswordLogin, PayoutDestination, Role, SessionStarted
+from app.tokens import decode_access_token, issue_access_token
 
 DEMO_DRIVER_PHONE = "+919000000001"
 DEMO_DRIVER_CODE = "424242"
 router = APIRouter(prefix="/auth", tags=["authentication"])
-bearer = HTTPBearer(auto_error=False)
+bearer = HTTPBearer(auto_error=False, bearerFormat="JWT", description="Access token issued by ChargeLink sign-in.")
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 password_hash = PasswordHash.recommended()
 dummy_password_hash = password_hash.hash(token_urlsafe())
@@ -28,6 +31,8 @@ class DemoOperatorSignup(BaseModel):
     operator_type: Literal["authorized", "private"]
     email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.test$")]
     password: Annotated[str, StringConstraints(min_length=12, max_length=256)]
+    phone: DemoOperatorPhone | None = None
+    payout_destination: PayoutDestination = "demo_wallet"
 
 
 def is_demo_phone(phone: str) -> bool:
@@ -48,8 +53,7 @@ def token_digest(token: str) -> str:
 
 
 def create_session(db: Connection, account: Row) -> SessionStarted:
-    token = token_urlsafe(32)
-    expires_at = datetime.now(UTC) + timedelta(hours=8)
+    token, expires_at = issue_access_token(account["id"], account["role"])
     db.execute("INSERT INTO auth_sessions (token_hash, account_id, expires_at) VALUES (%s, %s, %s)",
                (token_digest(token), account["id"], expires_at))
     db.commit()
@@ -59,11 +63,16 @@ def create_session(db: Connection, account: Row) -> SessionStarted:
 def current_account(db: Db, credentials: Bearer) -> Row:
     if credentials is None:
         raise invalid_credentials()
+    try:
+        account_id, role = decode_access_token(credentials.credentials)
+    except InvalidTokenError as exc:
+        raise invalid_credentials() from exc
     account = db.execute("""
         SELECT a.id, a.role, a.display_name, a.demo_only
         FROM accounts a JOIN auth_sessions s ON s.account_id = a.id
         WHERE s.token_hash = %s AND s.expires_at > now() AND a.disabled_at IS NULL
-    """, (token_digest(credentials.credentials),)).fetchone()
+          AND a.id = %s AND a.role = %s
+    """, (token_digest(credentials.credentials), account_id, role)).fetchone()
     if account is None or (account["demo_only"] and getenv("APP_ENV") != "development"):
         raise invalid_credentials()
     return account
@@ -159,14 +168,17 @@ def login(payload: PasswordLogin, db: Db, response: Response) -> SessionStarted:
 @router.post("/operator/signup", status_code=201)
 def demo_operator_signup(payload: DemoOperatorSignup, db: Db, response: Response) -> SessionStarted:
     require_development()
-    account = db.execute("""
-        INSERT INTO accounts (id, role, display_name, email, password_hash, demo_only)
-        VALUES (%s,'operator',%s,%s,%s,true) ON CONFLICT (email) DO NOTHING RETURNING id, role, display_name
-    """, (uuid4(), payload.display_name, payload.email.lower(), password_hash.hash(payload.password))).fetchone()
+    try:
+        account = db.execute("""
+            INSERT INTO accounts (id, role, display_name, email, phone, password_hash, demo_only)
+            VALUES (%s,'operator',%s,%s,%s,%s,true) ON CONFLICT (email) DO NOTHING RETURNING id, role, display_name
+        """, (uuid4(), payload.display_name, payload.email.lower(), payload.phone, password_hash.hash(payload.password))).fetchone()
+    except UniqueViolation as exc:
+        raise HTTPException(409, "That demo phone is already associated with an account.") from exc
     if account is None:
         raise HTTPException(409, "That demo email is already registered.")
-    db.execute("INSERT INTO operator_profiles (account_id, name, operator_type) VALUES (%s,%s,%s)",
-               (account["id"], payload.company, payload.operator_type))
+    db.execute("INSERT INTO operator_profiles (account_id, name, operator_type, payout_destination) VALUES (%s,%s,%s,%s)",
+               (account["id"], payload.company, payload.operator_type, payload.payout_destination))
     response.headers["Cache-Control"] = "no-store"
     return create_session(db, account)
 
