@@ -775,6 +775,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/stations/{station_id}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Operator Station Reviews */
+        get: operations["operator_station_reviews_api_v1_operator_stations__station_id__reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/driver/bookings/{booking_id}/review": {
         parameters: {
             query?: never;
@@ -803,6 +820,23 @@ export interface paths {
         };
         /** Driver Payments */
         get: operations["driver_payments_api_v1_driver_payments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/driver/payments/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Driver Payment Activity */
+        get: operations["driver_payment_activity_api_v1_driver_payments_activity_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1037,6 +1071,49 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountDirectoryEntry */
+        AccountDirectoryEntry: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string | null;
+            /** Phone */
+            phone: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Disabled At */
+            disabled_at: string | null;
+            /** Company */
+            company: string | null;
+            /** Operator Type */
+            operator_type: ("private" | "authorized") | null;
+            /** Station Count */
+            station_count: number;
+            /**
+             * Account Status
+             * @enum {string}
+             */
+            account_status: "active" | "disabled";
+            /** Verification Status */
+            verification_status: ("approved" | "awaiting_review" | "revoked" | "rejected" | "not_submitted") | null;
+        };
+        /** AdminMoneySummary */
+        AdminMoneySummary: {
+            /** Held Paise */
+            held_paise: number;
+            /** Commission Paise */
+            commission_paise: number;
+            /** Paid Out Paise */
+            paid_out_paise: number;
+        };
         /** AdminOverview */
         AdminOverview: {
             /** Operators */
@@ -1047,8 +1124,12 @@ export interface components {
             chargers: number;
             /** Drivers */
             drivers: number;
+            /** Bookings */
+            bookings: number;
             /** Awaiting Review */
             awaiting_review: number;
+            money: components["schemas"]["AdminMoneySummary"];
+            verification: components["schemas"]["VerificationOverview"];
             /** Recent Decisions */
             recent_decisions: components["schemas"]["ApprovalSummary"][];
         };
@@ -1255,6 +1336,72 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** DriverBookingDetail */
+        DriverBookingDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Station Name */
+            station_name: string;
+            /** Station Location */
+            station_location: string;
+            /** Charger Type */
+            charger_type: string;
+            /** Connector Type */
+            connector_type: string;
+            /** Power Kw */
+            power_kw: number;
+            /** Vehicle */
+            vehicle: string;
+            /** Vehicle Registration */
+            vehicle_registration: string;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Hold Expires At
+             * Format: date-time
+             */
+            hold_expires_at: string;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Payment Status */
+            payment_status: string;
+            /** Latitude */
+            latitude?: number | null;
+            /** Longitude */
+            longitude?: number | null;
+            /** Refund Paise */
+            refund_paise?: number | null;
+            /** Cancellation Reason */
+            cancellation_reason?: string | null;
+            /** Complaint Status */
+            complaint_status?: string | null;
+            /**
+             * Can Report Issue
+             * @default false
+             */
+            can_report_issue: boolean;
+            /** Payment Reference */
+            payment_reference: string | null;
+            /** Paid At */
+            paid_at: string | null;
+            /** Refunded At */
+            refunded_at: string | null;
+            /** Refund Reason */
+            refund_reason: string | null;
         };
         /** DriverProfileInput */
         DriverProfileInput: {
@@ -1492,6 +1639,33 @@ export interface components {
             /** Operator Share Paise */
             operator_share_paise: number;
         };
+        /** OperatorSlotView */
+        OperatorSlotView: {
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "held" | "booked" | "past" | "outside_operating_hours" | "paused" | "unavailable";
+        };
+        /** OperatorStationReviews */
+        OperatorStationReviews: {
+            /** Average Rating */
+            average_rating: number | null;
+            /** Review Count */
+            review_count: number;
+            /** Reviews */
+            reviews: components["schemas"]["StationReview"][];
+        };
         /** OtpStart */
         OtpStart: {
             /** Phone */
@@ -1531,6 +1705,42 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** PaymentActivityEntry */
+        PaymentActivityEntry: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "payment" | "declined" | "refund";
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Booking Id
+             * Format: uuid
+             */
+            booking_id: string;
+            /** Station Name */
+            station_name: string;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Payment Reference */
+            payment_reference: string | null;
+        };
+        /** PaymentActivityPage */
+        PaymentActivityPage: {
+            /** Entries */
+            entries: components["schemas"]["PaymentActivityEntry"][];
+            /** Older Cursor */
+            older_cursor: string | null;
         };
         /** PlatformSettings */
         PlatformSettings: {
@@ -1866,6 +2076,48 @@ export interface components {
             max_ac_kw?: string | null;
             /** Max Dc Kw */
             max_dc_kw?: string | null;
+        };
+        /** VerificationActivity */
+        VerificationActivity: {
+            /** Auto Approved */
+            auto_approved: number;
+            /** Auto Rejected */
+            auto_rejected: number;
+            /** Escalated */
+            escalated: number;
+            /** Errors */
+            errors: number;
+            /** Average Seconds */
+            average_seconds: number | null;
+        };
+        /** VerificationError */
+        VerificationError: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Station Name */
+            station_name: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "station" | "charger";
+            /** Findings */
+            findings: string[];
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
+        };
+        /** VerificationOverview */
+        VerificationOverview: {
+            today: components["schemas"]["VerificationActivity"];
+            last_30_days: components["schemas"]["VerificationActivity"];
+            /** Recent Errors */
+            recent_errors: components["schemas"]["VerificationError"][];
         };
         /** VerificationRules */
         VerificationRules: {
@@ -2548,7 +2800,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: components["schemas"]["SlotView"][];
+                        [key: string]: components["schemas"]["OperatorSlotView"][];
                     };
                 };
             };
@@ -2646,7 +2898,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingView"];
+                    "application/json": components["schemas"]["DriverBookingDetail"];
                 };
             };
             /** @description Validation Error */
@@ -2929,7 +3181,10 @@ export interface operations {
     };
     complaints_api_v1_complaints_get: {
         parameters: {
-            query?: never;
+            query?: {
+                booking_id?: string | null;
+                station_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2945,6 +3200,15 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3415,6 +3679,37 @@ export interface operations {
             };
         };
     };
+    operator_station_reviews_api_v1_operator_stations__station_id__reviews_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                station_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorStationReviews"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     driver_review_api_v1_driver_bookings__booking_id__review_get: {
         parameters: {
             query?: never;
@@ -3532,6 +3827,40 @@ export interface operations {
             };
         };
     };
+    driver_payment_activity_api_v1_driver_payments_activity_get: {
+        parameters: {
+            query?: {
+                kind?: ("payment" | "declined" | "refund") | null;
+                from_date?: string | null;
+                to_date?: string | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentActivityPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     notifications_api_v1_notifications_get: {
         parameters: {
             query?: never;
@@ -3577,6 +3906,11 @@ export interface operations {
             query?: {
                 role?: "driver" | "operator";
                 q?: string;
+                operator_type?: ("private" | "authorized") | null;
+                verification_status?: ("approved" | "awaiting_review" | "revoked" | "rejected" | "not_submitted") | null;
+                account_status?: ("active" | "disabled") | null;
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -3590,9 +3924,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["AccountDirectoryEntry"][];
                 };
             };
             /** @description Validation Error */

@@ -6,6 +6,7 @@ import { operatorTool } from "@/app/operations-actions";
 import { AppealCards, ComplaintCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
 import type { Appeal, Complaint } from "@/app/operations-ui";
 import { WorkflowForm } from "@/app/workflow-form";
+import { ReviewList } from "../review-list";
 
 type Wallet = {
   pending_paise: number; redeemable_paise: number; paid_paise: number; commission_paise: number;
@@ -36,9 +37,7 @@ export default async function OperatorPage({ params }: { params: Promise<{sectio
       {!reviews.length && <Empty>Completed booking reviews will appear here.</Empty>}
       {[...groups.entries()].map(([station, group]) => <section className="surface roomy" key={station}>
         <h2>{group[0].station_name} · {(group.reduce((sum, review) => sum + review.rating, 0) / group.length).toFixed(1)} / 5</h2>
-        <ul className="activity-list">{group.map((review) => <li key={review.booking_id}>
-          <strong>{review.rating} / 5</strong> · {review.reviewer} · {istDate(review.created_at)}<p>{review.content}</p>
-        </li>)}</ul>
+        <ReviewList reviews={group} />
       </section>)}
     </OperationsPage>;
   }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { istDate, titleCase } from "@/lib/booking-ui";
+import { istDate, istTime, titleCase } from "@/lib/booking-ui";
 import type { Identity, Role } from "@/lib/contracts";
 import { adminTool, complaintTool, operatorTool } from "./operations-actions";
 import { WorkflowForm } from "./workflow-form";
@@ -25,7 +25,7 @@ export function Status({ status }: { status: string }) {
 }
 
 export type Complaint = {
-  id: string; booking_id: string; category: string; description: string; status: string;
+  id: string; booking_id: string; station_id: string; category: string; description: string; status: string;
   assigned_to: "operator" | "admin"; appeal_until: string | null; station_name: string;
   filename: string | null; driver_first_name: string; created_at: string;
   events: { action: string; remark: string | null; role: string; created_at: string }[];
@@ -34,36 +34,45 @@ export type Complaint = {
 export function ComplaintCards({ items, role }: { items: Complaint[]; role: Role }) {
   if (!items.length) return <Empty>No charging complaints yet.</Empty>;
   return <ul className="stack-list">
-    {items.map((item) => {
-      const active = ["raised", "under_review"].includes(item.status);
-      const openAppeal = Boolean(item.appeal_until && new Date(item.appeal_until).getTime() > Date.now());
-      const decide = active && item.assigned_to === role;
-      const review = item.status === "raised" && (role === "admin" || decide);
-      return <li className="surface roomy" key={item.id}>
-        <div className="card-heading"><h2>{item.station_name}</h2><Status status={item.status} /></div>
-        <p className="muted">{titleCase(item.category)} · {istDate(item.created_at)}
-          {role !== "driver" && ` · ${item.driver_first_name}`}</p>
-        <p>{item.description}</p>
-        {item.filename && <a className="outline-button" href={`/api/complaint-photo/${item.id}`}>Download attachment</a>}
-        <ul className="activity-list">{item.events.map((event, i) => <li key={`${event.created_at}-${i}`}>
-          <strong>{titleCase(event.action)}</strong> · {titleCase(event.role)} · {istDate(event.created_at)}
-          {event.remark && <p>{event.remark}</p>}
-        </li>)}</ul>
-        {role === "driver" && <Link className="breadcrumb" href={`/driver/bookings/${item.booking_id}`}>View booking</Link>}
-        {(decide || review || (role === "driver" && (active || openAppeal))) && <WorkflowForm action={complaintTool}>
-          <input type="hidden" name="role" value={role} /><input type="hidden" name="id" value={item.id} />
-          {decide && <label className="field-label">Decision notes<textarea className="field" name="remark" maxLength={600} /></label>}
-          <div className="inline-form">
-            {review && <button className="outline-button" name="decision" value="review">Start review</button>}
-            {decide && <><button className="outline-button" name="decision" value="reject">Reject</button>
-              <button className="green-button" name="decision" value="resolve">Resolve and refund</button></>}
-            {role === "driver" && <button className="outline-button" name="decision" value="withdraw">Withdraw complaint</button>}
-            {role === "driver" && openAppeal && <button className="green-button" name="decision" value="escalate">Escalate to admin</button>}
-          </div>
-        </WorkflowForm>}
-      </li>;
-    })}
+    {items.map((item) => <li key={item.id}><ComplaintCard item={item} role={role} /></li>)}
   </ul>;
+}
+
+export function ComplaintCard({ item, role, onBookingPage = false }: { item: Complaint; role: Role; onBookingPage?: boolean }) {
+  const active = ["raised", "under_review"].includes(item.status);
+  const openAppeal = item.status === "rejected" && item.assigned_to === "operator" &&
+    Boolean(item.appeal_until && new Date(item.appeal_until).getTime() > Date.now());
+  const decide = active && item.assigned_to === role;
+  const review = item.status === "raised" && (role === "admin" || decide);
+  return <article className="surface roomy">
+    <div className="card-heading"><h2>{onBookingPage ? "Charging complaint" : item.station_name}</h2><Status status={item.status} /></div>
+    <p className="muted">{titleCase(item.category)} · {istDate(item.created_at)}
+      {role !== "driver" && ` · ${item.driver_first_name}`}</p>
+    <p>{item.description}</p>
+    {item.filename && <a className="outline-button" href={`/api/complaint-photo/${item.id}`}>Download attachment</a>}
+    <ul className="activity-list">{item.events.map((event, i) => <li key={`${event.created_at}-${i}`}>
+      <strong>{titleCase(event.action)}</strong> · {titleCase(event.role)} · {istDate(event.created_at)} · {istTime(event.created_at)} IST
+      {event.remark && <p>{event.remark}</p>}
+    </li>)}</ul>
+    {role === "driver" && !onBookingPage && <Link className="breadcrumb" href={`/driver/bookings/${item.booking_id}`}>View booking</Link>}
+    {role === "operator" && <Link className="breadcrumb" href={`/operator/bookings/${item.booking_id}`}>View booking</Link>}
+    {role === "driver" && openAppeal && item.appeal_until && <p className="muted">
+      Escalation deadline · {istDate(item.appeal_until)} · {istTime(item.appeal_until)} IST
+    </p>}
+    {(decide || review || (role === "driver" && (active || openAppeal))) && <WorkflowForm action={complaintTool}>
+      <input type="hidden" name="role" value={role} /><input type="hidden" name="id" value={item.id} />
+      <input type="hidden" name="booking_id" value={item.booking_id} />
+      <input type="hidden" name="station_id" value={item.station_id} />
+      {decide && <label className="field-label">Decision notes<textarea className="field" name="remark" maxLength={600} /></label>}
+      <div className="inline-form">
+        {review && <button className="outline-button" name="decision" value="review">Start review</button>}
+        {decide && <><button className="outline-button" name="decision" value="reject">Reject</button>
+          <button className="green-button" name="decision" value="resolve">Resolve and refund</button></>}
+        {role === "driver" && <button className="outline-button" name="decision" value="withdraw">Withdraw complaint</button>}
+        {role === "driver" && openAppeal && <button className="green-button" name="decision" value="escalate">Escalate to admin</button>}
+      </div>
+    </WorkflowForm>}
+  </article>;
 }
 
 export type Appeal = {

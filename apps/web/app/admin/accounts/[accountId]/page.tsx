@@ -1,15 +1,25 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
-import { istDate } from "@/lib/booking-ui";
+import { istDate, titleCase } from "@/lib/booking-ui";
+import type { Schema } from "@/lib/contracts";
 import { adminTool } from "@/app/operations-actions";
 import { Empty, OperationsPage, Status } from "@/app/operations-ui";
 import { WorkflowForm } from "@/app/workflow-form";
+import { listingStates, operatorTypes } from "../operator-labels";
 
-type AccountDetails = {
-  display_name: string; company: string | null; email: string | null; phone: string | null;
-  created_at: string; role: "driver" | "operator";
-  stations?: {id:string;name:string;approval_status:string;availability_status:string;
-    published_revision_id:string|null;charger_approvals:string[]}[];
+type AdminStation = {
+  id: string; name: string; address: string; approval_status: string; availability_status: string; archived_at: string | null;
+  published_revision_id: string | null; charger_approvals: string[];
+  chargers: { id: string; availability_status: string; archived_at: string | null; connector_type: string;
+    charger_type: string; power_kw: number; approval_status: string }[];
+  evidence: { id: string; filename: string; created_at: string; target: "station" | "charger"; connector_type: string | null;
+    outcome: string | null; confidence: number | null; findings: string[] | null; completed_at: string | null }[];
+};
+
+type AccountDetails = Schema["AccountDirectoryEntry"] & {
+  role: "driver" | "operator";
+  stations?: AdminStation[];
   vehicles?: {make:string;model:string;registration_number:string;connector_type:string;archived_at:string|null}[];
   bookings?: {id:string;starts_at:string;status:string;snapshot:{station_name:string}}[];
 };
@@ -19,13 +29,25 @@ export default async function AccountDetailsPage({ params }: { params: Promise<{
   const { accountId } = await params;
   let details: AccountDetails;
   try {
-    details = await api(`/api/v1/admin/accounts/${accountId}`, {}, token);
+    details = await api(`/api/v1/admin/accounts/${encodeURIComponent(accountId)}`, {}, token);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) notFound();
+    if (error instanceof ApiError && (error.status === 404 || error.status === 422)) notFound();
     throw error;
   }
   return <OperationsPage account={account} title={details.company || details.display_name}>
-    <section className="surface roomy"><p>{details.display_name}</p><p>{details.email || details.phone}</p><p>Joined {istDate(details.created_at)}</p></section>
+    <Link className="breadcrumb" href={details.role === "operator" ? "/admin/accounts?role=operator" : "/admin/accounts"}>
+      ← {details.role === "operator" ? "Operators" : "User directory"}
+    </Link>
+    <section className="surface roomy">
+      <p>{details.display_name}</p>{details.email && <p>{details.email}</p>}{details.phone && <p>{details.phone}</p>}
+      <p>Joined {istDate(details.created_at)}</p>
+      {details.role === "operator" && <dl className="booking-facts">
+        <div><dt>Operator type</dt><dd>{details.operator_type ? operatorTypes[details.operator_type] : "—"}</dd></div>
+        <div><dt>Account</dt><dd><Status status={details.account_status} /></dd></div>
+        <div><dt>Listing verification</dt><dd>{details.verification_status ? listingStates[details.verification_status] : "—"}</dd></div>
+        <div><dt>Stations</dt><dd>{details.station_count}</dd></div>
+      </dl>}
+    </section>
     {details.role === "driver" ? <section className="surface roomy"><h2>Vehicles</h2>
       {!details.vehicles?.length && <Empty>No vehicles.</Empty>}
       <ul className="activity-list">{details.vehicles?.map((vehicle, index) => <li key={index}>
@@ -33,10 +55,44 @@ export default async function AccountDetailsPage({ params }: { params: Promise<{
         {vehicle.archived_at && " · Archived"}</li>)}</ul>
       <h2>Bookings</h2><ul className="activity-list">{details.bookings?.map((booking) => <li key={booking.id}>
         {booking.snapshot.station_name} · {istDate(booking.starts_at)} <Status status={booking.status} /></li>)}</ul>
-    </section> : <ul className="stack-list">{details.stations?.map((station) => <li className="surface roomy" key={station.id}>
-      <div className="card-heading"><h2>{station.name}</h2><Status status={station.availability_status} /></div>
-      <p>Approval <Status status={station.approval_status} /></p>
-      {station.availability_status !== "closed" && <WorkflowForm action={adminTool}>
+    </section> : <section className="stack-list"><h2>Stations</h2>
+      {!details.stations?.length && <Empty>This operator has no stations yet.</Empty>}
+      <ul className="stack-list">{details.stations?.map((station) => <StationCard key={station.id} station={station} />)}</ul>
+    </section>}
+  </OperationsPage>;
+}
+
+function StationCard({ station }: { station: AdminStation }) {
+  const canGovern = !station.archived_at && station.availability_status !== "closed";
+  const chargerCount = station.chargers.filter((charger) => !charger.archived_at).length;
+  return <li className="surface roomy stack-list">
+      <div>
+        <div className="card-heading"><h3>{station.name}</h3>
+          <Status status={station.archived_at ? "archived" : station.availability_status} /></div>
+        <p className="muted">{station.address}</p>
+        <p>Latest submission <Status status={station.approval_status} /></p>
+      </div>
+      <details className="edit-panel"><summary>Chargers ({chargerCount})</summary>
+        {!station.chargers.length && <p className="muted">No chargers at this station.</p>}
+        <ul className="activity-list">{station.chargers.map((charger) => <li key={charger.id}>
+          <strong>{charger.connector_type} · {charger.charger_type} · {Number(charger.power_kw)} kW</strong>
+          <dl className="booking-facts">
+            <div><dt>Latest submission</dt><dd><Status status={charger.approval_status} /></dd></div>
+            <div><dt>Availability</dt><dd><Status status={charger.archived_at ? "archived" : charger.availability_status} /></dd></div>
+          </dl>
+        </li>)}</ul>
+      </details>
+      {station.evidence.length > 0 && <details className="edit-panel"><summary>Listing evidence ({station.evidence.length})</summary>
+        <ul className="activity-list">{station.evidence.map((proof) => <li key={proof.id}>
+          <div className="card-heading"><strong>{proof.filename}</strong>
+            <Status status={proof.outcome ?? "No result recorded"} /></div>
+          <p className="muted">{proof.connector_type ? `${proof.connector_type} charger` : titleCase(proof.target)} submission · {istDate(proof.created_at)}</p>
+          {proof.completed_at && <p>Checked {istDate(proof.completed_at)}{proof.confidence != null && ` · ${proof.confidence}% confidence`}</p>}
+          {Boolean(proof.findings?.length) && <ul className="activity-list">{proof.findings?.map((finding, index) => <li key={index}>{finding}</li>)}</ul>}
+          <a className="outline-button" href={`/api/proofs/${proof.id}`}>Download evidence</a>
+        </li>)}</ul>
+      </details>}
+      {canGovern && <WorkflowForm action={adminTool}>
         <input type="hidden" name="action" value="govern" /><input type="hidden" name="id" value={station.id} />
         <label className="field-label">Reason<input className="field" name="reason" required maxLength={600} /></label>
         <div className="inline-form">
@@ -45,7 +101,7 @@ export default async function AccountDetailsPage({ params }: { params: Promise<{
           <button className="outline-button danger-button" name="decision" value="close">Close permanently</button>
         </div>
       </WorkflowForm>}
-      {station.availability_status !== "closed" && (station.published_revision_id || station.charger_approvals.length > 0) &&
+      {canGovern && (station.published_revision_id || station.charger_approvals.length > 0) &&
         <details className="edit-panel"><summary>Revoke an approval</summary>
           {station.published_revision_id && <WorkflowForm action={adminTool}>
             <input type="hidden" name="action" value="revoke" /><input type="hidden" name="target" value="station" />
@@ -61,6 +117,5 @@ export default async function AccountDetailsPage({ params }: { params: Promise<{
             <button className="outline-button danger-button">Revoke charger approval</button>
           </WorkflowForm>}
         </details>}
-    </li>)}</ul>}
-  </OperationsPage>;
+    </li>;
 }

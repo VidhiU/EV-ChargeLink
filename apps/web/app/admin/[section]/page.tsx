@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
 import { istDate, istTime, rupees, titleCase } from "@/lib/booking-ui";
@@ -8,7 +7,6 @@ import { AppealCards, ComplaintCards, Empty, OperationsPage, Status } from "@/ap
 import type { Appeal, Complaint } from "@/app/operations-ui";
 import { WorkflowForm } from "@/app/workflow-form";
 
-type AccountItem = { id: string; display_name: string; email: string | null; phone: string | null; company: string | null; station_count: number };
 type AuditItem = { id: string; action: string; actor: string | null; actor_type: string; created_at: string; reason: string | null; target_id: string | null };
 type Payout = { id: string; operator_name: string; amount_paise: number; balance_at_request_paise: number; status: string; reason: string | null };
 type Payment = { id: string; station_name: string; operator_name: string; amount_paise: number; commission_paise: number;
@@ -16,9 +14,8 @@ type Payment = { id: string; station_name: string; operator_name: string; amount
 type Verification = { id: string; station_name: string; outcome: string; confidence: number | null; risk: string | null;
   findings: string[]; model_version: string; completed_at: string | null; sampled: boolean };
 
-export default async function AdminPage({ params, searchParams }: {
+export default async function AdminPage({ params }: {
   params: Promise<{section:string}>;
-  searchParams: Promise<{ role?: string; q?: string }>;
 }) {
   const { section } = await params;
   const { account, token } = await requireWorkspace("admin");
@@ -57,23 +54,6 @@ export default async function AdminPage({ params, searchParams }: {
   if (section === "complaints") {
     const complaints = await api<Complaint[]>("/api/v1/complaints", {}, token);
     return <OperationsPage account={account} title="Complaint oversight"><ComplaintCards items={complaints} role="admin" /></OperationsPage>;
-  }
-  if (section === "accounts") {
-    const filters = await searchParams;
-    const role = filters.role === "operator" ? "operator" : "driver";
-    const search = new URLSearchParams({ role, q: filters.q ?? "" });
-    const rows = await api<AccountItem[]>(`/api/v1/admin/accounts?${search}`, {}, token);
-    return <OperationsPage account={account} title={role === "operator" ? "Operators & station governance" : "User directory"}>
-      <form className="inline-form"><input className="field" type="search" name="q" aria-label="Search accounts" defaultValue={filters.q} />
-        <select className="field" name="role" aria-label="Account type" defaultValue={role}><option value="driver">Drivers</option><option value="operator">Operators</option></select>
-        <button className="outline-button">Search</button></form>
-      {!rows.length && <Empty>No matching accounts.</Empty>}
-      <ul className="stack-list">{rows.map((row) => <li className="surface row-card" key={row.id}>
-        <div><h2>{row.company || row.display_name}</h2><p>{row.email || row.phone}</p>
-          {role === "operator" && <p>{row.station_count} stations</p>}</div>
-        <Link className="outline-button" href={`/admin/accounts/${row.id}`}>View details</Link>
-      </li>)}</ul>
-    </OperationsPage>;
   }
   if (section === "payments") {
     const rows = await api<Payment[]>("/api/v1/admin/payments", {}, token);

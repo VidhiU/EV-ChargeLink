@@ -145,6 +145,7 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
       if (target !== "station" && target !== "charger") throw new ApiError(422, "Choose an approval.");
       await api(`/api/v1/admin/approvals/${target}/${id(form)}/revoke`, json({ reason: field(form, "reason") }), token);
       revalidatePath("/admin/accounts/[accountId]", "page");
+      revalidatePath("/admin/accounts");
     } else if (action === "govern") {
       await api(`/api/v1/admin/stations/${id(form)}/governance`, json({
         action: field(form, "decision"), reason: field(form, "reason"),
@@ -171,6 +172,10 @@ export async function complaintTool(_: FormState, form: FormData): Promise<FormS
       action: field(form, "decision"), remark: field(form, "remark"),
     }), token);
     revalidatePath(`/${role}/complaints`);
+    const booking = field(form, "booking_id");
+    const station = field(form, "station_id");
+    if (uuid.test(booking)) revalidatePath(`/driver/bookings/${booking}`);
+    if (uuid.test(station)) revalidatePath(`/operator/stations/${station}`);
     return { notice: "Complaint updated." };
   } catch (error) {
     return handle(error);
