@@ -8,6 +8,8 @@ from app.bookings import router as bookings_router
 from app.database import Db
 from app.engagement import router as engagement_router
 from app.evidence import router as evidence_router
+from app.drafts import router as drafts_router
+from app.geocoding import router as geocoding_router
 from app.listings import router as listings_router
 from app.operations import platform_money
 from app.operations import router as operations_router
@@ -31,6 +33,8 @@ api.include_router(bookings_router)
 api.include_router(operations_router)
 api.include_router(engagement_router)
 api.include_router(evidence_router)
+api.include_router(drafts_router)
+api.include_router(geocoding_router)
 api.include_router(verification_router)
 
 

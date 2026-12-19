@@ -30,6 +30,7 @@ services:
     environment:
       <<: *api-environment
       JWT_SECRET: "${CHARGELINK_JWT_SECRET:-}"
+      GEOCODER_URL: "${CHARGELINK_GEOCODER_URL:-}"
     ports:
       - "127.0.0.1:${CHARGELINK_API_PORT:-8000}:8000"
     depends_on:

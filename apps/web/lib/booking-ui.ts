@@ -7,6 +7,7 @@ const calendar = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-d
 
 export const connectors = ["CCS2", "Type 2", "CHAdeMO", "GB/T", "NACS"] as const;
 export const amenities = ["Washroom", "Café", "Parking", "Waiting area", "Wi-Fi", "24/7 security"] as const;
+export const maxSubmissionChargers = 10;
 
 export function rupees(paise: number) {
   return money.format(paise / 100);

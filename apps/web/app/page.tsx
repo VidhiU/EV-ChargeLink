@@ -27,6 +27,7 @@ export default async function SignInPage({ searchParams }: {
           ))}
         </nav>
         <SignInForm key={role} role={role} demo={process.env.SHOW_DEMO_ACCOUNTS === "true"} />
+        {role === "driver" && <p className="location-actions">New to ChargeLink? <Link href="/driver/signup">Create a driver account</Link></p>}
         {role === "operator" && process.env.SHOW_DEMO_ACCOUNTS === "true" &&
           <p className="location-actions"><Link href="/operator/signup">Create a demo operator account</Link></p>}
       </section>

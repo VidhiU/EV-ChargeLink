@@ -21,7 +21,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/driver/otp": {
+    "/api/v1/auth/driver/signup": {
         parameters: {
             query?: never;
             header?: never;
@@ -30,25 +30,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start Otp */
-        post: operations["start_otp_api_v1_auth_driver_otp_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/driver/verify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Verify Otp */
-        post: operations["verify_otp_api_v1_auth_driver_verify_post"];
+        /** Driver Signup */
+        post: operations["driver_signup_api_v1_auth_driver_signup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -188,6 +171,23 @@ export interface paths {
         put?: never;
         /** Add Charger */
         post: operations["add_charger_api_v1_operator_stations__station_id__chargers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/stations/{station_id}/chargers/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Charger Batch */
+        post: operations["add_charger_batch_api_v1_operator_stations__station_id__chargers_batch_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1034,6 +1034,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/station-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Drafts */
+        get: operations["list_drafts_api_v1_operator_station_drafts_get"];
+        put?: never;
+        /** Create Draft */
+        post: operations["create_draft_api_v1_operator_station_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/station-drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Draft */
+        get: operations["get_draft_api_v1_operator_station_drafts__draft_id__get"];
+        /** Save Draft */
+        put: operations["save_draft_api_v1_operator_station_drafts__draft_id__put"];
+        post?: never;
+        /** Discard Draft */
+        delete: operations["discard_draft_api_v1_operator_station_drafts__draft_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/station-drafts/{draft_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Draft */
+        post: operations["submit_draft_api_v1_operator_station_drafts__draft_id__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/geocode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search Address */
+        post: operations["search_address_api_v1_operator_geocode_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/verification": {
         parameters: {
             query?: never;
@@ -1230,6 +1301,20 @@ export interface components {
             /** Booking Count */
             booking_count: number;
         };
+        /** AddressMatch */
+        AddressMatch: {
+            /** Label */
+            label: string;
+            /** Latitude */
+            latitude: number;
+            /** Longitude */
+            longitude: number;
+        };
+        /** AddressSearch */
+        AddressSearch: {
+            /** Query */
+            query: string;
+        };
         /** AdminMoneySummary */
         AdminMoneySummary: {
             /** Held Paise */
@@ -1422,6 +1507,16 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** ChargerBatchInput */
+        ChargerBatchInput: {
+            /** Chargers */
+            chargers: components["schemas"]["ChargerInput"][];
+        };
+        /** ChargerBatchResult */
+        ChargerBatchResult: {
+            /** Ids */
+            ids: string[];
+        };
         /** ChargerInput */
         ChargerInput: {
             /**
@@ -1539,6 +1634,212 @@ export interface components {
             /** Charger Documents */
             charger_documents?: ("charger_datasheet" | "charger_photo")[];
         };
+        /** DraftCharger */
+        DraftCharger: {
+            /** Key */
+            key: string;
+            /**
+             * Charger Type
+             * @default DC
+             * @enum {string}
+             */
+            charger_type: "AC" | "DC";
+            /**
+             * Connector Type
+             * @default CCS2
+             * @enum {string}
+             */
+            connector_type: "CCS2" | "Type 2" | "CHAdeMO" | "GB/T" | "NACS";
+            /**
+             * Power Kw
+             * @default
+             */
+            power_kw: string;
+            /**
+             * Price
+             * @default
+             */
+            price: string;
+            /** Schedule */
+            schedule?: components["schemas"]["DraftInterval"][];
+            /** Documents */
+            documents?: components["schemas"]["ChargerProof"][];
+            /** Remove Documents */
+            remove_documents?: ("charger_datasheet" | "charger_photo")[];
+        };
+        /** DraftChargerView */
+        DraftChargerView: {
+            /** Key */
+            key: string;
+            /**
+             * Charger Type
+             * @default DC
+             * @enum {string}
+             */
+            charger_type: "AC" | "DC";
+            /**
+             * Connector Type
+             * @default CCS2
+             * @enum {string}
+             */
+            connector_type: "CCS2" | "Type 2" | "CHAdeMO" | "GB/T" | "NACS";
+            /**
+             * Power Kw
+             * @default
+             */
+            power_kw: string;
+            /**
+             * Price
+             * @default
+             */
+            price: string;
+            /** Schedule */
+            schedule?: components["schemas"]["DraftInterval"][];
+            /** Documents */
+            documents: components["schemas"]["DraftFileSummary"][];
+        };
+        /** DraftFileSummary */
+        DraftFileSummary: {
+            /** Document Type */
+            document_type: ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo");
+            /** Filename */
+            filename: string;
+        };
+        /** DraftInput */
+        DraftInput: {
+            /** Version */
+            version?: number | null;
+            station: components["schemas"]["DraftStation"];
+            /** Chargers */
+            chargers: components["schemas"]["DraftCharger"][];
+        };
+        /** DraftInterval */
+        DraftInterval: {
+            /** Weekday */
+            weekday: number;
+            /**
+             * Opens At
+             * @default
+             */
+            opens_at: string;
+            /** Closes At */
+            closes_at?: string | null;
+        };
+        /** DraftStation */
+        DraftStation: {
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Station Type
+             * @default authorized
+             * @enum {string}
+             */
+            station_type: "authorized" | "private";
+            /**
+             * Address
+             * @default
+             */
+            address: string;
+            /**
+             * Public Area
+             * @default
+             */
+            public_area: string;
+            /**
+             * Latitude
+             * @default
+             */
+            latitude: string;
+            /**
+             * Longitude
+             * @default
+             */
+            longitude: string;
+            /** Facilities */
+            facilities?: string[];
+            /** Documents */
+            documents?: components["schemas"]["StationProof"][];
+            /** Remove Documents */
+            remove_documents?: ("setup_photo" | "installation_photo")[];
+        };
+        /** DraftStationView */
+        DraftStationView: {
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Station Type
+             * @default authorized
+             * @enum {string}
+             */
+            station_type: "authorized" | "private";
+            /**
+             * Address
+             * @default
+             */
+            address: string;
+            /**
+             * Public Area
+             * @default
+             */
+            public_area: string;
+            /**
+             * Latitude
+             * @default
+             */
+            latitude: string;
+            /**
+             * Longitude
+             * @default
+             */
+            longitude: string;
+            /** Facilities */
+            facilities?: string[];
+            /** Documents */
+            documents: components["schemas"]["DraftFileSummary"][];
+        };
+        /** DraftSummary */
+        DraftSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Charger Count */
+            charger_count: number;
+            /** Version */
+            version: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DraftView */
+        DraftView: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            station: components["schemas"]["DraftStationView"];
+            /** Chargers */
+            chargers: components["schemas"]["DraftChargerView"][];
+        };
         /** DriverBookingDetail */
         DriverBookingDetail: {
             /**
@@ -1610,9 +1911,9 @@ export interface components {
             /** Display Name */
             display_name: string;
             /** Phone */
-            phone: string;
+            phone: string | null;
             /** Email */
-            email: string | null;
+            email: string;
         };
         /** DriverProfileInput */
         DriverProfileInput: {
@@ -1620,6 +1921,17 @@ export interface components {
             display_name: string;
             /** Email */
             email?: string | null;
+            /** Phone */
+            phone?: string | null;
+        };
+        /** DriverSignup */
+        DriverSignup: {
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
         };
         /** EvidenceCheck */
         EvidenceCheck: {
@@ -1749,6 +2061,8 @@ export interface components {
             submitted_at: string;
             /** Verification Outcome */
             verification_outcome: string | null;
+            /** Findings */
+            findings?: string[];
             /** Documents */
             documents: components["schemas"]["EvidenceFile"][];
             /** Operator Documents */
@@ -2013,41 +2327,13 @@ export interface components {
             /** Reviews */
             reviews: components["schemas"]["StationReview"][];
         };
-        /** OtpStart */
-        OtpStart: {
-            /** Phone */
-            phone: string;
-        };
-        /** OtpStarted */
-        OtpStarted: {
-            /**
-             * Challenge Id
-             * Format: uuid
-             */
-            challenge_id: string;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-        };
-        /** OtpVerify */
-        OtpVerify: {
-            /**
-             * Challenge Id
-             * Format: uuid
-             */
-            challenge_id: string;
-            /** Code */
-            code: string;
-        };
         /** PasswordLogin */
         PasswordLogin: {
             /**
              * Role
              * @enum {string}
              */
-            role: "operator" | "admin";
+            role: "driver" | "operator" | "admin";
             /** Email */
             email: string;
             /** Password */
@@ -2190,6 +2476,8 @@ export interface components {
             latitude: number;
             /** Longitude */
             longitude: number;
+            /** Distance Km */
+            distance_km?: number | null;
             /** Facilities */
             facilities: string[];
             /** Chargers */
@@ -2285,7 +2573,9 @@ export interface components {
         /** SetupInput */
         SetupInput: {
             station: components["schemas"]["StationInput"];
-            charger: components["schemas"]["ChargerInput"];
+            charger?: components["schemas"]["ChargerInput"] | null;
+            /** Chargers */
+            chargers?: components["schemas"]["ChargerInput"][] | null;
         };
         /** SlotView */
         SlotView: {
@@ -2552,6 +2842,17 @@ export interface components {
             audit_percent: number;
             /** Prior Approvals */
             prior_approvals: number;
+            /**
+             * Max Auto Chargers
+             * @default 3
+             */
+            max_auto_chargers: number;
+            /**
+             * Operator Explanation Detail
+             * @default summary
+             * @enum {string}
+             */
+            operator_explanation_detail: "summary" | "detailed";
             /** Required Authorized Documents */
             required_authorized_documents?: ("business_registration" | "signatory_id")[];
             /** Required Private Documents */
@@ -2667,7 +2968,7 @@ export interface operations {
             };
         };
     };
-    start_otp_api_v1_auth_driver_otp_post: {
+    driver_signup_api_v1_auth_driver_signup_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2676,45 +2977,12 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OtpStart"];
+                "application/json": components["schemas"]["DriverSignup"];
             };
         };
         responses: {
             /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OtpStarted"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    verify_otp_api_v1_auth_driver_verify_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OtpVerify"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3044,6 +3312,41 @@ export interface operations {
             };
         };
     };
+    add_charger_batch_api_v1_operator_stations__station_id__chargers_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                station_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChargerBatchInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChargerBatchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     revise_charger_api_v1_operator_stations__station_id__chargers__charger_id__revisions_post: {
         parameters: {
             query?: never;
@@ -3207,6 +3510,9 @@ export interface operations {
                 minimum_rating?: number | null;
                 facility?: string | null;
                 available_today?: boolean;
+                latitude?: number | null;
+                longitude?: number | null;
+                radius_km?: number | null;
             };
             header?: never;
             path?: never;
@@ -4696,6 +5002,224 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_drafts_api_v1_operator_station_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSummary"][];
+                };
+            };
+        };
+    };
+    create_draft_api_v1_operator_station_drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_operator_station_drafts__draft_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_draft_api_v1_operator_station_drafts__draft_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_draft_api_v1_operator_station_drafts__draft_id__delete: {
+        parameters: {
+            query: {
+                version: number;
+            };
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_draft_api_v1_operator_station_drafts__draft_id__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_address_api_v1_operator_geocode_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddressSearch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressMatch"][];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -2,11 +2,14 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { api, ApiError, sessionCookie } from "@/lib/api";
-import type { OtpStarted, SessionStarted, SignInState } from "@/lib/contracts";
+import { api, ApiError, requireWorkspace, sessionCookie } from "@/lib/api";
+import type { SessionStarted, SignInState } from "@/lib/contracts";
+import { driverLocationCookie, validPosition } from "@/lib/driver-location";
 
 async function storeSession(session: SessionStarted) {
-  (await cookies()).set(sessionCookie, session.token, {
+  const jar = await cookies();
+  jar.delete(driverLocationCookie);
+  jar.set(sessionCookie, session.token, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.COOKIE_SECURE !== "false",
@@ -15,35 +18,42 @@ async function storeSession(session: SessionStarted) {
   });
 }
 
+export async function saveDriverLocation(latitude: number, longitude: number) {
+  const { account } = await requireWorkspace("driver");
+  if (!validPosition({ latitude, longitude })) return false;
+  (await cookies()).set(driverLocationCookie, JSON.stringify({
+    accountId: account.id,
+    latitude: Number(latitude.toFixed(3)), longitude: Number(longitude.toFixed(3)),
+  }), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.COOKIE_SECURE !== "false",
+    path: "/",
+  });
+  return true;
+}
+
 function signInError(error: unknown): string {
   return error instanceof ApiError && error.status < 500
     ? error.message
     : "ChargeLink is temporarily unavailable. Try again in a moment.";
 }
 
-export async function startDriverSignIn(_: SignInState, form: FormData): Promise<SignInState> {
-  try {
-    const result = await api<OtpStarted>("/api/v1/auth/driver/otp", {
-      method: "POST",
-      body: JSON.stringify({ phone: form.get("phone") }),
-    });
-    return { challengeId: result.challenge_id };
-  } catch (error) {
-    return { error: signInError(error) };
+export async function driverSignup(_: SignInState, form: FormData): Promise<SignInState> {
+  const password = form.get("password");
+  if (typeof password !== "string" || password !== form.get("confirm_password")) {
+    return { error: "Passwords must match." };
   }
-}
-
-export async function verifyDriverSignIn(_: SignInState, form: FormData): Promise<SignInState> {
   try {
-    const session = await api<SessionStarted>("/api/v1/auth/driver/verify", {
+    const session = await api<SessionStarted>("/api/v1/auth/driver/signup", {
       method: "POST",
-      body: JSON.stringify({ challenge_id: form.get("challengeId"), code: form.get("code") }),
+      body: JSON.stringify({ display_name: form.get("display_name"), email: form.get("email"), password }),
     });
     await storeSession(session);
   } catch (error) {
     return { error: signInError(error) };
   }
-  redirect("/driver");
+  redirect("/driver/profile");
 }
 
 export async function passwordSignIn(_: SignInState, form: FormData): Promise<SignInState> {
@@ -83,6 +93,7 @@ export async function demoOperatorSignup(_: SignInState, form: FormData): Promis
 
 export async function signOut() {
   const jar = await cookies();
+  jar.delete(driverLocationCookie);
   const token = jar.get(sessionCookie)?.value;
   if (token) {
     try {

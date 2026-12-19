@@ -1,32 +1,51 @@
 import Link from "next/link";
-import { requireWorkspace } from "@/lib/api";
+import { notFound } from "next/navigation";
+import { api, ApiError, requireWorkspace } from "@/lib/api";
+import type { Schema } from "@/lib/contracts";
+import { istDate, istTime } from "@/lib/booking-ui";
 import { submitStation } from "@/app/booking-actions";
 import { WorkflowForm } from "@/app/workflow-form";
 import { WorkspaceHeader } from "@/app/workspace-header";
-import { ChargerFields, StationFields } from "../../listing-fields";
+import { StationFields } from "../../listing-fields";
+import { ChargerBatchFields } from "../../charger-batch-fields";
 
-export default async function NewStation() {
-  const { account } = await requireWorkspace("operator");
+export default async function NewStation({ searchParams }: { searchParams: Promise<{ draft?: string }> }) {
+  const { account, token } = await requireWorkspace("operator");
+  const { draft: draftId } = await searchParams;
+  let draft: Schema["DraftView"] | undefined;
+  if (draftId) {
+    try {
+      draft = await api<Schema["DraftView"]>(`/api/v1/operator/station-drafts/${encodeURIComponent(draftId)}`, {}, token);
+    } catch (error) {
+      if (error instanceof ApiError && [404, 422].includes(error.status)) notFound();
+      throw error;
+    }
+  }
   const demo = process.env.SHOW_DEMO_ACCOUNTS === "true";
   return (
     <>
       <WorkspaceHeader account={account} minimal />
       <main className="flow-page setup-width">
         <Link className="breadcrumb" href="/operator">← My Stations</Link>
-        <div className="flow-heading"><div><h1>Station &amp; First Charger Setup</h1>
-          <p className="muted">Set the station details, amenities, and operating hours for your first charger.</p></div></div>
-        <WorkflowForm action={submitStation} className="setup-form">
+        <div className="flow-heading"><div><h1>{draft ? "Resume station draft" : "Station & Charger Setup"}</h1>
+          <p className="muted">{draft ? `Draft saved ${istDate(draft.updated_at)} · ${istTime(draft.updated_at)} IST`
+            : "Set up the station and the individual chargers you want to submit for review."}</p></div></div>
+        <WorkflowForm action={submitStation} className="setup-form" key={draft ? `${draft.id}-${draft.version}` : "new"}>
+          {draft && <><input type="hidden" name="draft_id" value={draft.id} /><input type="hidden" name="draft_version" value={draft.version} /></>}
           <section className="surface roomy form-section">
             <h2><span className="badge green">1</span> Station Details</h2>
-            <StationFields offerProof={demo} />
+            <StationFields offerProof={demo} draft={draft?.station} />
           </section>
           <section className="surface roomy form-section">
-            <h2><span className="badge green">2</span> First Charger</h2>
-            <ChargerFields offerProof={demo} />
+            <h2><span className="badge green">2</span> Chargers</h2>
+            <ChargerBatchFields offerProof={demo} drafts={draft?.chargers} />
           </section>
           <div className="form-submit">
-            {demo && <p className="muted">Use synthetic files up to 2 MB each. Add your <Link href="/operator/documents">operator documents</Link> before submitting if you want automatic demo verification.</p>}
-            <button className="green-button" type="submit">Submit for review →</button>
+            {demo && <p className="muted">Use synthetic files up to 2 MB each and 8 MB total. Add your <Link href="/operator/documents">operator documents</Link> before submitting if you want automatic demo verification.</p>}
+            <div className="inline-form">
+              <button className="green-button" type="submit" name="intent" value="submit">Submit for review →</button>
+              <button className="outline-button" type="submit" name="intent" value="draft" formNoValidate>Save draft</button>
+            </div>
           </div>
         </WorkflowForm>
       </main>

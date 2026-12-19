@@ -169,19 +169,52 @@ def download_operator_document(document_id: UUID, account: CurrentAccount, db: D
     return private_download(document)
 
 
-def capture_verification(db: Connection, operator_id: UUID, target: Target, revision_id: UUID) -> None:
+def capture_verifications(db: Connection, operator_id: UUID, revisions: list[tuple[Target, UUID]]) -> None:
     profile = db.execute("SELECT operator_type FROM operator_profiles WHERE account_id = %s FOR SHARE", (operator_id,)).fetchone()
     rules = db.execute("SELECT * FROM verification_settings WHERE id FOR SHARE").fetchone()
     policy = document_policy(profile["operator_type"], rules)
-    required = policy.station_documents if target == "station" else policy.charger_documents
-    snapshot = {**rules, "required_documents": [*policy.required_documents, *required]}
-    verification = uuid4()
-    db.execute("""
-        INSERT INTO listing_verifications (id, station_revision_id, charger_revision_id, rules_snapshot, model_version)
-        VALUES (%s,%s,%s,%s,'synthetic-fixture-v2')
-    """, (verification, revision_id if target == "station" else None, revision_id if target == "charger" else None,
-          Jsonb(snapshot)))
-    db.execute("""
-        INSERT INTO verification_operator_documents (verification_id, document_id)
-        SELECT %s, id FROM operator_documents WHERE operator_id = %s AND is_current
-    """, (verification, operator_id))
+    prior = db.execute("""
+        SELECT count(DISTINCT s.id) AS count FROM stations s JOIN station_revisions r ON r.station_id = s.id
+        WHERE s.operator_id = %s AND r.approval_status = 'approved'
+    """, (operator_id,)).fetchone()["count"]
+    charger_count = sum(target == "charger" for target, _ in revisions)
+    for target, revision_id in revisions:
+        required = policy.station_documents if target == "station" else policy.charger_documents
+        snapshot = {**rules, "required_documents": [*policy.required_documents, *required],
+                    "prior_approval_count": prior, "batch_charger_count": charger_count}
+        verification = uuid4()
+        db.execute("""
+            INSERT INTO listing_verifications (id, station_revision_id, charger_revision_id, rules_snapshot, model_version)
+            VALUES (%s,%s,%s,%s,'synthetic-fixture-v2')
+        """, (verification, revision_id if target == "station" else None, revision_id if target == "charger" else None,
+              Jsonb(snapshot)))
+        db.execute("""
+            INSERT INTO verification_operator_documents (verification_id, document_id)
+            SELECT %s, id FROM operator_documents WHERE operator_id = %s AND is_current
+        """, (verification, operator_id))
+
+
+def operator_verification_findings(row: Row) -> list[str]:
+    rules = row["rules_snapshot"] or {}
+    if rules.get("operator_explanation_detail", "detailed") == "detailed":
+        return row["findings"]
+    outcome = row["verification_outcome"]
+    categories = {
+        "pass": "Evidence passed preliminary verification.",
+        "fail": "Evidence needs correction.",
+        "manual": "Evidence requires manual review.",
+        "error": "Verification could not be completed.",
+    }
+    if outcome not in categories:
+        return []
+    findings = [categories[outcome]]
+    check_outcomes = {check["outcome"] for check in row["checks"]}
+    if "missing" in check_outcomes:
+        findings.append("One or more required documents are missing.")
+    if "duplicate" in check_outcomes:
+        findings.append("Duplicate evidence requires manual review.")
+    if rules.get("prior_approval_count", 0) < rules.get("prior_approvals", 1):
+        findings.append("The operator has not met the minimum prior approvals.")
+    if rules.get("batch_charger_count", 1) > rules.get("max_auto_chargers", 1):
+        findings.append("Submission exceeds the automatic decision batch limit.")
+    return findings

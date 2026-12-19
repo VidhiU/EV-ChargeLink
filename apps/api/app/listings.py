@@ -12,9 +12,9 @@ from psycopg.types.json import Jsonb
 from app.auth import Admin, CurrentAccount, Driver, Operator, require_development
 from app.database import Connection, Db, Row
 from app.evidence import (ChargerProof, DocumentType, EvidenceCheck, EvidenceFile, SampleProof, StationProof,
-                          capture_verification, decode_proof, private_download)
+                          capture_verifications, decode_proof, operator_verification_findings, private_download)
 from app.events import audit, notify, notify_admins
-from app.schemas import ContactEmail, DriverProfile, VehicleSummary
+from app.schemas import ContactEmail, DriverProfile, Phone, VehicleSummary
 
 
 router = APIRouter(tags=["listings"])
@@ -40,6 +40,7 @@ class VehicleInput(BaseModel):
 class DriverProfileInput(BaseModel):
     display_name: Name
     email: ContactEmail | None = None
+    phone: Phone | None = None
 
 
 def validate_listing_proofs(proof: SampleProof | None, documents: list[StationProof] | list[ChargerProof]) -> None:
@@ -107,7 +108,28 @@ class ChargerInput(BaseModel):
 
 class SetupInput(BaseModel):
     station: StationInput
-    charger: ChargerInput
+    charger: ChargerInput | None = None
+    chargers: list[ChargerInput] | None = Field(default=None, min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def one_charger_format(self):
+        if (self.charger is None) == (self.chargers is None):
+            raise ValueError("Provide either one charger or a list of up to ten chargers.")
+        return self
+
+    def charger_items(self) -> list[ChargerInput]:
+        if self.chargers is not None:
+            return self.chargers
+        assert self.charger is not None
+        return [self.charger]
+
+
+class ChargerBatchInput(BaseModel):
+    chargers: list[ChargerInput] = Field(min_length=1, max_length=10)
+
+
+class ChargerBatchResult(BaseModel):
+    ids: list[UUID]
 
 
 class SubmissionResult(BaseModel):
@@ -144,6 +166,7 @@ class ListingEvidence(BaseModel):
     status: str
     submitted_at: str
     verification_outcome: str | None
+    findings: list[str] = Field(default_factory=list)
     documents: list[EvidenceFile]
     operator_documents: list[EvidenceFile]
     required_documents: list[DocumentType]
@@ -168,13 +191,14 @@ def get_driver_profile(driver: Driver, db: Db) -> DriverProfile:
 
 @router.patch("/driver/profile", status_code=204)
 def update_driver_profile(payload: DriverProfileInput, driver: Driver, db: Db) -> None:
-    email = payload.email.lower() if payload.email else None
+    if "email" in payload.model_fields_set and (payload.email or "").lower() != driver["email"]:
+        raise HTTPException(422, "Your registered sign-in email cannot be changed from your profile.")
     try:
         db.execute("""
-            UPDATE accounts SET display_name = %s, email = CASE WHEN %s THEN %s ELSE email END WHERE id = %s
-        """, (payload.display_name, "email" in payload.model_fields_set, email, driver["id"]))
+            UPDATE accounts SET display_name = %s, phone = CASE WHEN %s THEN %s ELSE phone END WHERE id = %s
+        """, (payload.display_name, "phone" in payload.model_fields_set, payload.phone, driver["id"]))
     except UniqueViolation as exc:
-        raise HTTPException(409, "That email is already associated with an account.") from exc
+        raise HTTPException(409, "That phone number is already associated with an account.") from exc
     db.commit()
 
 
@@ -245,7 +269,7 @@ def next_submission_state(db: Connection, target: TARGET, parent_id: UUID) -> st
     return "resubmitted" if last and last["approval_status"] == "rejected" else "submitted"
 
 
-def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID, payload: StationInput, state: str) -> None:
+def insert_station_revision(db: Connection, station_id: UUID, payload: StationInput, state: str) -> UUID:
     revision = uuid4()
     db.execute("""
         INSERT INTO station_revisions (id, station_id, name, station_type, address, public_area,
@@ -254,10 +278,10 @@ def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID,
     """, (revision, station_id, payload.name, payload.station_type, payload.address, payload.public_area,
           payload.latitude, payload.longitude, Jsonb(payload.facilities), state))
     save_proofs(db, payload.proof, payload.documents, "station", revision)
-    capture_verification(db, operator_id, "station", revision)
+    return revision
 
 
-def submit_charger_revision(db: Connection, operator_id: UUID, charger_id: UUID, payload: ChargerInput, state: str) -> None:
+def insert_charger_revision(db: Connection, charger_id: UUID, payload: ChargerInput, state: str) -> UUID:
     revision = uuid4()
     db.execute("""
         INSERT INTO charger_revisions (id, charger_id, charger_type, connector_type, power_kw,
@@ -266,19 +290,35 @@ def submit_charger_revision(db: Connection, operator_id: UUID, charger_id: UUID,
     """, (revision, charger_id, payload.charger_type, payload.connector_type, payload.power_kw,
           payload.price_per_hour_paise, Jsonb([row.model_dump(mode="json") for row in payload.schedule]), state))
     save_proofs(db, payload.proof, payload.documents, "charger", revision)
-    capture_verification(db, operator_id, "charger", revision)
+    return revision
+
+
+def insert_chargers(db: Connection, station_id: UUID, chargers: list[ChargerInput]) -> list[tuple[UUID, UUID]]:
+    created = []
+    for payload in chargers:
+        charger_id = uuid4()
+        db.execute("INSERT INTO chargers (id, station_id) VALUES (%s, %s)", (charger_id, station_id))
+        created.append((charger_id, insert_charger_revision(db, charger_id, payload, "submitted")))
+    return created
+
+
+def create_station_records(db: Connection, operator_id: UUID, payload: SetupInput) -> UUID:
+    if not db.execute("SELECT 1 FROM operator_profiles WHERE account_id = %s", (operator_id,)).fetchone():
+        raise HTTPException(409, "This operator has no business profile.")
+    station = uuid4()
+    db.execute("INSERT INTO stations (id, operator_id) VALUES (%s, %s)", (station, operator_id))
+    revision = insert_station_revision(db, station, payload.station, "submitted")
+    chargers = insert_chargers(db, station, payload.charger_items())
+    revisions: list[tuple[TARGET, UUID]] = [("station", revision)]
+    revisions.extend(("charger", rev) for _, rev in chargers)
+    capture_verifications(db, operator_id, revisions)
+    notify_admins(db, f"listing:new:{station}", "A new station and its chargers need review.", "/admin/reviews")
+    return station
 
 
 @router.post("/operator/stations", status_code=201)
 def create_station(payload: SetupInput, operator: Operator, db: Db) -> SubmissionResult:
-    if not db.execute("SELECT 1 FROM operator_profiles WHERE account_id = %s", (operator["id"],)).fetchone():
-        raise HTTPException(409, "This operator has no business profile.")
-    station, charger = uuid4(), uuid4()
-    db.execute("INSERT INTO stations (id, operator_id) VALUES (%s, %s)", (station, operator["id"]))
-    submit_station_revision(db, operator["id"], station, payload.station, "submitted")
-    db.execute("INSERT INTO chargers (id, station_id) VALUES (%s, %s)", (charger, station))
-    submit_charger_revision(db, operator["id"], charger, payload.charger, "submitted")
-    notify_admins(db, f"listing:new:{station}", "A new station and charger need review.", "/admin/reviews")
+    station = create_station_records(db, operator["id"], payload)
     db.commit()
     return SubmissionResult(id=station)
 
@@ -286,21 +326,31 @@ def create_station(payload: SetupInput, operator: Operator, db: Db) -> Submissio
 @router.post("/operator/stations/{station_id}/revisions", status_code=201)
 def revise_station(station_id: UUID, payload: StationInput, operator: Operator, db: Db) -> SubmissionResult:
     owned_station(db, operator["id"], station_id, lock=True)
-    submit_station_revision(db, operator["id"], station_id, payload, next_submission_state(db, "station", station_id))
+    revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
+    capture_verifications(db, operator["id"], [("station", revision)])
     notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
     db.commit()
     return SubmissionResult(id=station_id)
 
 
+def submit_new_chargers(db: Connection, operator_id: UUID, station_id: UUID, chargers: list[ChargerInput]) -> list[UUID]:
+    owned_station(db, operator_id, station_id, lock=True)
+    created = insert_chargers(db, station_id, chargers)
+    capture_verifications(db, operator_id, [("charger", revision) for _, revision in created])
+    message = "A new charger needs review." if len(created) == 1 else f"{len(created)} new chargers need review."
+    notify_admins(db, f"listing:new:{created[0][0]}", message, "/admin/reviews")
+    db.commit()
+    return [charger_id for charger_id, _ in created]
+
+
 @router.post("/operator/stations/{station_id}/chargers", status_code=201)
 def add_charger(station_id: UUID, payload: ChargerInput, operator: Operator, db: Db) -> SubmissionResult:
-    owned_station(db, operator["id"], station_id, lock=True)
-    charger = uuid4()
-    db.execute("INSERT INTO chargers (id, station_id) VALUES (%s, %s)", (charger, station_id))
-    submit_charger_revision(db, operator["id"], charger, payload, "submitted")
-    notify_admins(db, f"listing:new:{charger}", "A new charger needs review.", "/admin/reviews")
-    db.commit()
-    return SubmissionResult(id=charger)
+    return SubmissionResult(id=submit_new_chargers(db, operator["id"], station_id, [payload])[0])
+
+
+@router.post("/operator/stations/{station_id}/chargers/batch", status_code=201)
+def add_charger_batch(station_id: UUID, payload: ChargerBatchInput, operator: Operator, db: Db) -> ChargerBatchResult:
+    return ChargerBatchResult(ids=submit_new_chargers(db, operator["id"], station_id, payload.chargers))
 
 
 @router.post("/operator/stations/{station_id}/chargers/{charger_id}/revisions", status_code=201)
@@ -310,7 +360,8 @@ def revise_charger(station_id: UUID, charger_id: UUID, payload: ChargerInput, op
         SELECT id FROM chargers WHERE id = %s AND station_id = %s AND archived_at IS NULL FOR UPDATE
     """, (charger_id, station_id)).fetchone():
         raise HTTPException(404, "Charger not found.")
-    submit_charger_revision(db, operator["id"], charger_id, payload, next_submission_state(db, "charger", charger_id))
+    revision = insert_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
+    capture_verifications(db, operator["id"], [("charger", revision)])
     notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
     db.commit()
     return SubmissionResult(id=charger_id)
@@ -344,17 +395,21 @@ def listing_evidence(station_id: UUID, operator: Operator, db: Db) -> list[Listi
     rows = db.execute("""
         SELECT r.id, 'station' AS target, r.name, r.approval_status AS status, r.created_at,
                v.id AS verification_id, v.outcome AS verification_outcome,
+               coalesce(v.findings, '[]'::jsonb) AS findings, v.rules_snapshot, coalesce(v.checks, '[]'::jsonb) AS checks,
                coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents
         FROM station_revisions r LEFT JOIN listing_verifications v ON v.station_revision_id = r.id
         WHERE r.station_id = %s
         UNION ALL
         SELECT r.id, 'charger', concat(r.connector_type, ' charger'), r.approval_status, r.created_at,
-               v.id, v.outcome, coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb)
+               v.id, v.outcome, coalesce(v.findings, '[]'::jsonb), v.rules_snapshot, coalesce(v.checks, '[]'::jsonb),
+               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb)
         FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
         LEFT JOIN listing_verifications v ON v.charger_revision_id = r.id
         WHERE c.station_id = %s ORDER BY created_at DESC, id DESC
     """, (station_id, station_id)).fetchall()
     attach_review_evidence(db, rows)
+    for row in rows:
+        row["findings"] = operator_verification_findings(row)
     return [ListingEvidence(**row, submitted_at=row["created_at"].isoformat()) for row in rows]
 
 

@@ -38,6 +38,7 @@ class PublicStation(BaseModel):
     location: str
     latitude: float
     longitude: float
+    distance_km: float | None = None
     facilities: list[str]
     chargers: list[PublicCharger]
     rating: float | None = None
@@ -162,6 +163,8 @@ def vehicle_for(db: Connection, driver_id: UUID, vehicle_id: UUID | None = None)
 
 PUBLIC_CATALOG = """
     SELECT s.id AS station_id, sr.name, sr.station_type, sr.address, sr.public_area, sr.latitude, sr.longitude,
+           round(sr.latitude, CASE WHEN sr.station_type = 'private' THEN 2 ELSE 6 END) AS public_latitude,
+           round(sr.longitude, CASE WHEN sr.station_type = 'private' THEN 2 ELSE 6 END) AS public_longitude,
            sr.facilities, c.id AS charger_id, cr.charger_type, cr.connector_type, cr.power_kw, cr.price_per_hour_paise,
            rv.rating, rv.review_count
     FROM stations s JOIN station_revisions sr ON sr.station_id = s.id AND sr.is_published
@@ -185,10 +188,9 @@ def catalog_result(rows) -> list[PublicStation]:
     for row in rows:
         station_id = row["station_id"]
         if station_id not in stations:
-            precision = 2 if row["station_type"] == "private" else 6
             stations[station_id] = PublicStation(
                 id=station_id, name=row["name"], station_type=row["station_type"], location=public_location(row),
-                latitude=float(round(row["latitude"], precision)), longitude=float(round(row["longitude"], precision)),
+                latitude=row["public_latitude"], longitude=row["public_longitude"], distance_km=row.get("distance_km"),
                 facilities=row["facilities"], chargers=[], rating=row["rating"], review_count=row["review_count"],
             )
         stations[station_id].chargers.append(PublicCharger(
@@ -209,24 +211,44 @@ def discover_stations(
     minimum_rating: Annotated[float | None, Query(ge=1, le=5)] = None,
     facility: Annotated[str | None, Query(max_length=120)] = None,
     available_today: bool = False,
+    latitude: Annotated[float | None, Query(ge=-90, le=90)] = None,
+    longitude: Annotated[float | None, Query(ge=-180, le=180)] = None,
+    radius_km: Annotated[float | None, Query(gt=0, le=100)] = None,
 ) -> list[PublicStation]:
     if minimum_kw is not None and maximum_kw is not None and minimum_kw > maximum_kw:
         raise HTTPException(422, "Minimum power must be less than maximum power.")
+    if (latitude is None) != (longitude is None) or (radius_km is not None and latitude is None):
+        raise HTTPException(422, "Provide both latitude and longitude to search nearby.")
     vehicle = vehicle_for(db, driver["id"], vehicle_id)
-    rows = db.execute(PUBLIC_CATALOG + """
-        AND (NOT %s OR cr.connector_type = %s)
-        AND (%s::text IS NULL OR cr.charger_type = %s)
-        AND (%s::text IS NULL OR sr.station_type = %s)
-        AND (%s::numeric IS NULL OR cr.power_kw >= %s)
-        AND (%s::numeric IS NULL OR cr.power_kw <= %s)
-        AND (%s::numeric IS NULL OR rv.rating >= %s)
-        AND (%s::text IS NULL OR sr.facilities ? %s)
+    # Calculate distance from the same public coordinates that appear on the map.
+    # Exact private station coordinates are only used for authorized booking details.
+    rows = db.execute("WITH filtered AS (" + PUBLIC_CATALOG + """
+        AND (NOT %(compatible)s OR cr.connector_type = %(connector)s)
+        AND (%(charger_type)s::text IS NULL OR cr.charger_type = %(charger_type)s)
+        AND (%(station_type)s::text IS NULL OR sr.station_type = %(station_type)s)
+        AND (%(minimum_kw)s::numeric IS NULL OR cr.power_kw >= %(minimum_kw)s)
+        AND (%(maximum_kw)s::numeric IS NULL OR cr.power_kw <= %(maximum_kw)s)
+        AND (%(minimum_rating)s::numeric IS NULL OR rv.rating >= %(minimum_rating)s)
+        AND (%(facility)s::text IS NULL OR sr.facilities ? %(facility)s)
         AND strpos(lower(concat_ws(' ', sr.name, sr.public_area,
-                         CASE WHEN sr.station_type = 'authorized' THEN sr.address END)), lower(%s)) > 0
-        ORDER BY sr.name, c.id
-    """, (compatible, vehicle["connector_type"], charger_type, charger_type, station_type, station_type,
-          minimum_kw, minimum_kw, maximum_kw, maximum_kw, minimum_rating, minimum_rating,
-          facility, facility, place.strip())).fetchall()
+                         CASE WHEN sr.station_type = 'authorized' THEN sr.address END)), lower(%(place)s)) > 0
+        ), distances AS (
+            SELECT *, CASE WHEN %(latitude)s::double precision IS NOT NULL THEN
+                6371.0 * 2 * asin(sqrt(least(1.0,
+                    power(sin(radians(public_latitude::double precision - %(latitude)s) / 2), 2)
+                    + cos(radians(%(latitude)s)) * cos(radians(public_latitude::double precision))
+                    * power(sin(radians(public_longitude::double precision - %(longitude)s::double precision) / 2), 2)
+                ))) END AS distance_km
+            FROM filtered
+        )
+        SELECT * FROM distances WHERE distance_km IS NULL OR distance_km <= %(radius_km)s
+        ORDER BY distance_km NULLS LAST, name, charger_id
+    """, {
+        "compatible": compatible, "connector": vehicle["connector_type"], "charger_type": charger_type,
+        "station_type": station_type, "minimum_kw": minimum_kw, "maximum_kw": maximum_kw,
+        "minimum_rating": minimum_rating, "facility": facility, "place": place.strip(),
+        "latitude": latitude, "longitude": longitude, "radius_km": radius_km or 25,
+    }).fetchall()
     if available_today:
         now = datetime.now(UTC)
         slots = slots_by_charger(db, [row["charger_id"] for row in rows], now.astimezone(IST).date(), now)

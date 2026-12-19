@@ -31,7 +31,7 @@ export default async function AdminPage({ params, searchParams }: {
     ]);
     return <OperationsPage account={account} title="Verification oversight">
       <section className="surface roomy"><h2>Synthetic verifier settings</h2>
-        <p className="muted">Automatic decisions apply only to recognized demo fixtures. The first station and duplicate evidence go to manual review.</p>
+        <p className="muted">Automatic decisions apply only to recognized demo fixtures. The first station, duplicate evidence and batches above the charger limit go to manual review.</p>
         <WorkflowForm action={adminTool}><input type="hidden" name="action" value="verification-settings" />
           <label><input name="auto_decisions" type="checkbox" defaultChecked={settings.auto_decisions} /> Allow automatic demo decisions</label>
           <div className="form-grid">
@@ -39,6 +39,10 @@ export default async function AdminPage({ params, searchParams }: {
             <label className="field-label">Rejection threshold<input className="field" name="reject_threshold" type="number" min="0" max="99" defaultValue={settings.reject_threshold} required /></label>
             <label className="field-label">Audit sample (%)<input className="field" name="audit_percent" type="number" min="0" max="100" defaultValue={settings.audit_percent} required /></label>
             <label className="field-label">Minimum prior approvals<input className="field" name="prior_approvals" type="number" min="1" max="100" defaultValue={settings.prior_approvals} required /></label>
+            <label className="field-label">Maximum chargers for automatic decisions<input className="field" name="max_auto_chargers" type="number" min="1" max="10" defaultValue={settings.max_auto_chargers} required /></label>
+            <label className="field-label">Operator explanation detail<select className="field" name="operator_explanation_detail" defaultValue={settings.operator_explanation_detail}>
+              <option value="summary">Short reason categories</option><option value="detailed">Detailed verification findings</option>
+            </select></label>
           </div>
           <fieldset className="form-fields"><legend className="field-label">Required authorized company documents</legend>
             {companyDocuments.map((type) => <label className="checkbox-label" key={type}>
@@ -50,7 +54,7 @@ export default async function AdminPage({ params, searchParams }: {
               <input type="checkbox" name="required_private_documents" value={type} defaultChecked={settings.required_private_documents?.includes(type)} /> {documentLabel(type)}
             </label>)}
           </fieldset>
-          <p className="muted">Changes apply to new submissions. Existing reviews retain their document requirements and thresholds.</p>
+          <p className="muted">Changes apply to new submissions. Existing reviews retain their captured requirements, thresholds, batch limit and explanation policy.</p>
           <button className="green-button">Save verifier settings</button>
         </WorkflowForm>
       </section>

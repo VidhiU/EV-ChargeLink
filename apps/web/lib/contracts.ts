@@ -15,8 +15,7 @@ export function isRole(value: unknown): value is Role {
 
 export type Identity = Schema["Identity"];
 export type SessionStarted = Schema["SessionStarted"];
-export type OtpStarted = Schema["OtpStarted"];
 export type Vehicle = Schema["VehicleSummary"];
 export type Station = Schema["StationSummary"];
 export type AdminOverview = Schema["AdminOverview"];
-export type SignInState = { error?: string; challengeId?: string };
+export type SignInState = { error?: string };
