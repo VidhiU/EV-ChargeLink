@@ -18,8 +18,8 @@ The user module lets an EV driver find a compatible charging station, book a fix
 
 A new user cannot see the map until sign-up and the onboarding form are complete.
 
-1. The user signs up with phone number plus OTP (Google sign-in optional; see open items).
-2. The platform asks for basic profile details: name, phone, email.
+1. The user registers with name, email address and password. Returning users sign in with the registered email and password. The development build also displays the demo driver's email and password below the sign-in form.
+2. The platform displays the registered email and collects basic profile details including a name and optional contact phone number.
 3. The onboarding form collects the vehicle details listed in section 3.
 4. The app asks for location permission.
 5. On approval, the user lands on the map with nearby stations. If denied, the user can search a place or area manually.
@@ -229,7 +229,7 @@ These items were not decided yet, so the document uses the default shown. Please
 | # | Item | Assumed in this document |
 | --- | --- | --- |
 | 1 | Vehicles per user | Multiple, one marked default |
-| 2 | Login method | Phone OTP, with Google sign-in optional |
+| 2 | Login method | Email and password, with public driver registration and a development demo account |
 | 3 | Private host address visibility | Approximate location before booking, exact address and directions after confirmation |
 | 4 | Complaint rejected by operator | User can escalate to the admin |
 | 5 | Advance booking window | 7 days, configurable by the admin |
@@ -242,7 +242,7 @@ These are the entities this module needs. Operator and admin entities will be ad
 
 | Entity | Key attributes | Relationships |
 | --- | --- | --- |
-| User | user\_id, name, phone, email, created\_at | Has many vehicles, bookings, favorites, reviews, complaints |
+| User | user\_id, name, optional phone, unique email, password\_hash, created\_at | Has many vehicles, bookings, favorites, reviews, complaints |
 | Vehicle | vehicle\_id, user\_id, make, model, registration\_no, battery\_kwh, connector\_type, max\_ac\_kw, max\_dc\_kw, is\_default | Belongs to a user; used in bookings |
 | Station | station\_id, operator\_id, name, type (authorized or private), lat, lng, facilities, status | Has many chargers, reviews |
 | Charger | charger\_id, station\_id, charger\_type, connector\_type, power\_kw, price\_per\_hour, status | Belongs to a station; has many slots and bookings |

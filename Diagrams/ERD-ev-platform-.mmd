@@ -4,8 +4,9 @@ erDiagram
     USER {
         UUID user_id PK
         string name
-        string phone UK
-        string email
+        string phone UK "Optional contact number"
+        string email UK
+        string password_hash
         datetime created_at
         datetime deleted_at
     }
@@ -47,6 +48,16 @@ erDiagram
         string availability_status
         datetime created_at
         datetime deleted_at
+    }
+
+    STATION_SETUP_DRAFT {
+        UUID id PK
+        UUID operator_id FK
+        json content
+        int version
+        datetime updated_at
+        UUID submitted_station_id FK
+        datetime discarded_at
     }
 
     STATION_FACILITY {
@@ -252,6 +263,7 @@ erDiagram
         string risk_level
         string outcome
         string model_version
+        json rules_snapshot
         datetime created_at
         string check_type
         string severity
@@ -308,6 +320,8 @@ erDiagram
     VEHICLE ||--o{ BOOKING : selected_for
 
     OPERATOR ||--|{ STATION : owns
+    OPERATOR ||--o{ STATION_SETUP_DRAFT : saves
+    STATION_SETUP_DRAFT o|--o| STATION : submits
     OPERATOR ||--o{ WALLET_ENTRY : receives
     OPERATOR ||--o{ WITHDRAWAL_REQUEST : requests
     OPERATOR ||--o{ DOCUMENT : uploads

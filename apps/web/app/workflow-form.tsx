@@ -2,7 +2,7 @@
 
 import { startTransition, useActionState, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { sampleFileLimit, sampleFileLimitLabel } from "@/lib/uploads";
+import { sampleFileError } from "@/lib/uploads";
 
 export type FormState = { error?: string; notice?: string };
 export type WorkflowAction = (state: FormState, form: FormData) => Promise<FormState>;
@@ -18,11 +18,10 @@ export function WorkflowForm({ action, children, className }: {
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter);
-    for (const item of data.values()) {
-      if (item instanceof File && item.size > sampleFileLimit) {
-        setFileError(`${item.name} exceeds the ${sampleFileLimitLabel} limit. Choose a smaller file.`);
-        return;
-      }
+    const error = sampleFileError(data);
+    if (error) {
+      setFileError(error);
+      return;
     }
     setFileError("");
     startTransition(() => submit(data));

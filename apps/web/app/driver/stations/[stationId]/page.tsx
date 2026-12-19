@@ -43,6 +43,9 @@ export default async function DriverStationPage({ params, searchParams }: {
   const slots = await api<Schema["SlotView"][]>(`/api/v1/driver/chargers/${charger.id}/slots${query({ day: date })}`, {}, token);
   const compatible = charger.connector_type === vehicle?.connector_type;
   const available = slots.some((slot) => slot.status === "available");
+  const saved = favorites.some((row) => row.id === station.id);
+  const rateLimit = charger.charger_type === "AC" ? vehicle?.max_ac_kw : vehicle?.max_dc_kw;
+  const vehiclePower = rateLimit == null ? null : Number(rateLimit);
 
   return (
     <>
@@ -66,8 +69,8 @@ export default async function DriverStationPage({ params, searchParams }: {
             <p className="muted">{station.location}{station.station_type === "private" && " · Exact location after confirmation"}</p>
             <p className="muted">{station.rating != null ? `★ ${station.rating.toFixed(1)} · ${station.review_count} reviews` : "No reviews yet"}</p>
             <WorkflowForm action={driverTool}><input type="hidden" name="id" value={station.id} />
-              <input type="hidden" name="action" value={favorites.some((row) => row.id === station.id) ? "unfavorite" : "favorite"} />
-              <button className="outline-button">{favorites.some((row) => row.id === station.id) ? "Remove favorite" : "Save to favorites"}</button>
+              <input type="hidden" name="action" value={saved ? "unfavorite" : "favorite"} />
+              <button className="outline-button" aria-pressed={saved}><span aria-hidden="true">{saved ? "♥" : "♡"}</span> {saved ? "Remove favorite" : "Save to favorites"}</button>
             </WorkflowForm>
             {station.facilities.length > 0 && <div className="tinted-panel amenities"><small>Available amenities</small>
               <div className="chips">{station.facilities.map((name) => <span className="badge" key={name}>{name}</span>)}</div>
@@ -109,6 +112,11 @@ export default async function DriverStationPage({ params, searchParams }: {
               <p>{vehicle.registration_number} · {vehicle.connector_type}</p></div>}
             <p className="price-line"><span>One-hour reservation</span><strong>{rupees(charger.price_per_hour_paise)}</strong></p>
             {!compatible && <p className="form-error">Choose a bay that matches the selected vehicle.</p>}
+            {compatible && vehiclePower != null && vehiclePower !== charger.power_kw && <p className="muted charging-power-note">
+              {vehiclePower < charger.power_kw
+                ? `This bay is rated at ${charger.power_kw} kW. Your vehicle accepts up to ${vehiclePower} kW for ${charger.charger_type} charging.`
+                : `This bay delivers up to ${charger.power_kw} kW, below your vehicle's ${vehiclePower} kW ${charger.charger_type} charging limit.`}
+            </p>}
             {compatible && vehicle && available && <WorkflowForm action={holdBooking}>
               <input type="hidden" name="charger_id" value={charger.id} />
               <input type="hidden" name="vehicle_id" value={vehicle.id} />

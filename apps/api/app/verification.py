@@ -28,6 +28,8 @@ class VerificationRules(BaseModel):
     reject_threshold: int = Field(ge=0, le=99)
     audit_percent: int = Field(ge=0, le=100)
     prior_approvals: int = Field(ge=1, le=100)
+    max_auto_chargers: int = Field(default=3, ge=1, le=10)
+    operator_explanation_detail: Literal["summary", "detailed"] = "summary"
     required_authorized_documents: list[CompanyDocument] = Field(default_factory=lambda: list(COMPANY_DOCUMENTS), max_length=2)
     required_private_documents: list[HostDocument] = Field(default_factory=lambda: list(HOST_DOCUMENTS), max_length=3)
 
@@ -138,9 +140,15 @@ def run_verification(db: Connection) -> None:
     outcome, confidence, risk, note = summarize_checks(checks)
     findings = [note]
     findings.extend(f"{DOCUMENT_LABELS[check.document_type]}: {check.explanation}" for check in checks)
-    if item["prior_approvals"] < rules["prior_approvals"]:
+    prior_approvals = rules.get("prior_approval_count", item["prior_approvals"])
+    batch_size = rules.get("batch_charger_count", 1)
+    batch_limit = rules.get("max_auto_chargers", 1)
+    if prior_approvals < rules["prior_approvals"]:
         findings.append("This operator has not reached the minimum prior approvals.")
-    eligible = (rules["auto_decisions"] and not duplicate and item["prior_approvals"] >= rules["prior_approvals"]
+    if batch_size > batch_limit:
+        findings.append(f"This submission contains {batch_size} chargers, above the automatic decision limit of {batch_limit}. Manual review is required.")
+    eligible = (rules["auto_decisions"] and not duplicate and prior_approvals >= rules["prior_approvals"]
+                and batch_size <= batch_limit
                 and item["approval_status"] in ("submitted", "resubmitted"))
     decision = None
     if eligible and confidence is not None:
@@ -236,12 +244,14 @@ def verification_settings(_: Admin, db: Db) -> VerificationRules:
 @router.put("/admin/verification/settings")
 def update_verification_settings(payload: VerificationRules, admin: Admin, db: Db) -> VerificationRules:
     values = payload.model_dump()
-    for key in ("required_authorized_documents", "required_private_documents"):
+    for key in ("required_authorized_documents", "required_private_documents", "max_auto_chargers", "operator_explanation_detail"):
         if key not in payload.model_fields_set:
             values[key] = None
     row = db.execute("""
         UPDATE verification_settings SET auto_decisions=%(auto_decisions)s, approve_threshold=%(approve_threshold)s,
         reject_threshold=%(reject_threshold)s, audit_percent=%(audit_percent)s, prior_approvals=%(prior_approvals)s,
+        max_auto_chargers=coalesce(%(max_auto_chargers)s, max_auto_chargers),
+        operator_explanation_detail=coalesce(%(operator_explanation_detail)s, operator_explanation_detail),
         required_authorized_documents=coalesce(%(required_authorized_documents)s::text[], required_authorized_documents),
         required_private_documents=coalesce(%(required_private_documents)s::text[], required_private_documents)
         WHERE id RETURNING *

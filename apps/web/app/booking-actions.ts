@@ -5,8 +5,9 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
 import type { Schema } from "@/lib/contracts";
+import { maxSubmissionChargers } from "@/lib/booking-ui";
 import type { FormState } from "./workflow-form";
-import { sampleFileLimit, sampleFileLimitLabel } from "@/lib/uploads";
+import { sampleFileError, sampleFileLimit, sampleFileLimitLabel } from "@/lib/uploads";
 
 function value(form: FormData, key: string) {
   return String(form.get(key) ?? "").trim();
@@ -32,9 +33,9 @@ async function sampleProof(form: FormData, field: string) {
   return { filename: file.name, base64: Buffer.from(await file.arrayBuffer()).toString("base64") };
 }
 
-async function categorizedDocuments(form: FormData, types: readonly string[]) {
+async function categorizedDocuments(form: FormData, types: readonly string[], prefix = "") {
   const documents = await Promise.all(types.map(async (document_type) => {
-    const proof = await sampleProof(form, document_type);
+    const proof = await sampleProof(form, `${prefix}${document_type}`);
     return proof ? { ...proof, document_type } : undefined;
   }));
   return documents.filter((document) => document !== undefined);
@@ -54,30 +55,99 @@ async function stationData(form: FormData) {
   };
 }
 
-async function chargerData(form: FormData) {
-  const intervals = form.getAll("period_id").map((id) => ({
-    weekday: Number(value(form, `weekday_${id}`)),
-    opens_at: value(form, `opens_${id}`),
-    closes_at: value(form, `closes_${id}`) || null,
+async function chargerFormData(form: FormData, prefix = "") {
+  const intervals = form.getAll(`${prefix}period_id`).map((id) => ({
+    weekday: Number(value(form, `${prefix}weekday_${id}`)),
+    opens_at: value(form, `${prefix}opens_${id}`),
+    closes_at: value(form, `${prefix}closes_${id}`) || null,
   }));
   return {
-    charger_type: value(form, "charger_type"),
-    connector_type: value(form, "connector_type"),
-    power_kw: value(form, "power_kw"),
-    price_per_hour_paise: pricePaise(value(form, "price")),
+    charger_type: value(form, `${prefix}charger_type`),
+    connector_type: value(form, `${prefix}connector_type`),
+    power_kw: value(form, `${prefix}power_kw`),
+    price: value(form, `${prefix}price`),
     schedule: intervals,
-    proof: await sampleProof(form, "charger_proof"),
-    documents: await categorizedDocuments(form, ["charger_datasheet", "charger_photo"]),
+    proof: await sampleProof(form, `${prefix}charger_proof`),
+    documents: await categorizedDocuments(form, ["charger_datasheet", "charger_photo"], prefix),
   };
+}
+
+async function chargerData(form: FormData, prefix = "") {
+  const { price, ...data } = await chargerFormData(form, prefix);
+  return { ...data, price_per_hour_paise: pricePaise(price) };
+}
+
+function chargerKeys(form: FormData) {
+  const keys = form.getAll("charger_key").map(String);
+  if (keys.length > maxSubmissionChargers || new Set(keys).size !== keys.length || keys.some((key) => !/^[a-zA-Z0-9-]+$/.test(key))) {
+    throw new ApiError(422, "Add between one and ten distinct chargers per submission.");
+  }
+  return keys;
+}
+
+async function chargerBatchData(form: FormData) {
+  const keys = chargerKeys(form);
+  if (!keys.length) return [await chargerData(form)];
+  return Promise.all(keys.map((key) => chargerData(form, `charger_${key}_`)));
+}
+
+async function draftData(form: FormData) {
+  const keys = chargerKeys(form);
+  const version = value(form, "draft_version");
+  return {
+    version: version ? Number(version) : undefined,
+    station: { ...await stationData(form), remove_documents: form.getAll("remove_document").map(String) },
+    chargers: await Promise.all(keys.map(async (key) => {
+      const prefix = `charger_${key}_`;
+      return { key, ...await chargerFormData(form, prefix), remove_documents: form.getAll(`${prefix}remove_document`).map(String) };
+    })),
+  };
+}
+
+export async function findStationAddress(query: string): Promise<{ results: Schema["AddressMatch"][]; error?: string }> {
+  const { token } = await requireWorkspace("operator");
+  try {
+    const results = await api<Schema["AddressMatch"][]>("/api/v1/operator/geocode", json({ query }), token);
+    return { results };
+  } catch (error) {
+    return { results: [], error: error instanceof ApiError && error.status < 500
+      ? error.message : "Address search is unavailable. Choose a map pin or enter coordinates manually." };
+  }
 }
 
 export async function submitStation(_: FormState, form: FormData): Promise<FormState> {
   const { token } = await requireWorkspace("operator");
+  const draftId = value(form, "draft_id");
+  let destination = "/operator";
   try {
-    await api<Schema["SubmissionResult"]>("/api/v1/operator/stations", json({
-      station: await stationData(form),
-      charger: await chargerData(form),
-    }), token);
+    const uploadError = sampleFileError(form);
+    if (uploadError) throw new ApiError(422, uploadError);
+    if (value(form, "intent") === "draft") {
+      const data = await draftData(form);
+      const draft = draftId
+        ? await api<Schema["DraftView"]>(`/api/v1/operator/station-drafts/${draftId}`, { method: "PUT", body: JSON.stringify(data) }, token)
+        : await api<Schema["DraftView"]>("/api/v1/operator/station-drafts", json(data), token);
+      destination = `/operator/stations/new?draft=${draft.id}`;
+    } else if (draftId) {
+      await api<Schema["SubmissionResult"]>(`/api/v1/operator/station-drafts/${draftId}/submit`, json(await draftData(form)), token);
+    } else {
+      await api<Schema["SubmissionResult"]>("/api/v1/operator/stations", json({
+        station: await stationData(form), chargers: await chargerBatchData(form),
+      }), token);
+    }
+  } catch (error) {
+    return errorState(error);
+  }
+  revalidatePath("/operator");
+  redirect(destination);
+}
+
+export async function discardStationDraft(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("operator");
+  try {
+    const draft = value(form, "draft_id");
+    const version = value(form, "draft_version");
+    await api(`/api/v1/operator/station-drafts/${draft}?version=${encodeURIComponent(version)}`, { method: "DELETE" }, token);
   } catch (error) {
     return errorState(error);
   }
@@ -91,12 +161,14 @@ export async function submitListingChange(_: FormState, form: FormData): Promise
   const charger = value(form, "charger_id");
   const kind = value(form, "kind");
   try {
+    const uploadError = sampleFileError(form);
+    if (uploadError) throw new ApiError(422, uploadError);
     if (kind === "station") {
       await api(`/api/v1/operator/stations/${station}/revisions`, json(await stationData(form)), token);
     } else if (charger) {
       await api(`/api/v1/operator/stations/${station}/chargers/${charger}/revisions`, json(await chargerData(form)), token);
     } else {
-      await api(`/api/v1/operator/stations/${station}/chargers`, json(await chargerData(form)), token);
+      await api(`/api/v1/operator/stations/${station}/chargers/batch`, json({ chargers: await chargerBatchData(form) }), token);
     }
   } catch (error) {
     return errorState(error);
@@ -141,7 +213,7 @@ export async function saveDriverProfile(_: FormState, form: FormData): Promise<F
   let hasVehicles: boolean;
   try {
     await api("/api/v1/driver/profile", {
-      method: "PATCH", body: JSON.stringify({ display_name: value(form, "display_name"), email: value(form, "email") || null }),
+      method: "PATCH", body: JSON.stringify({ display_name: value(form, "display_name"), phone: value(form, "phone") || null }),
     }, token);
     const vehicles = await api<Schema["VehicleSummary"][]>("/api/v1/driver/vehicles", {}, token);
     hasVehicles = vehicles.length > 0;

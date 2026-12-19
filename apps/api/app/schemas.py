@@ -15,22 +15,8 @@ ContactEmail = Annotated[str, StringConstraints(strip_whitespace=True, max_lengt
 DemoOperatorPhone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+919000001[0-9]{3}$")]
 
 
-class OtpStart(BaseModel):
-    phone: Phone
-
-
-class OtpStarted(BaseModel):
-    challenge_id: UUID
-    expires_at: datetime
-
-
-class OtpVerify(BaseModel):
-    challenge_id: UUID
-    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{6}$")]
-
-
 class PasswordLogin(BaseModel):
-    role: Literal["operator", "admin"]
+    role: Role
     email: Email
     password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
 
@@ -52,8 +38,8 @@ class SessionStarted(BaseModel):
 
 class DriverProfile(BaseModel):
     display_name: str
-    phone: str
-    email: str | None
+    phone: str | None
+    email: str
 
 
 class OperatorProfile(BaseModel):

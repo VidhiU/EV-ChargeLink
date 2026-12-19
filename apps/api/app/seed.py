@@ -5,10 +5,13 @@ from uuid import UUID, uuid5
 
 from psycopg.types.json import Jsonb
 
-from app.auth import DEMO_DRIVER_PHONE, password_hash
+from app.auth import password_hash
 from app.database import connect
 
 DEMO_NAMESPACE = UUID("7987164f-094b-4bf0-b0b9-805ad5f81ea1")
+DEMO_DRIVER_PHONE = "+919000000001"
+DEMO_DRIVER_EMAIL = "driver@chargelink.test"
+DEMO_DRIVER_PASSWORD = "driver-demo-only"
 
 
 def demo_id(name: str) -> UUID:
@@ -22,15 +25,20 @@ def seed() -> None:
     station, charger, station_revision, charger_revision = (
         demo_id(name) for name in ("station", "charger", "station_revision", "charger_revision")
     )
+    driver_password_hash = password_hash.hash(DEMO_DRIVER_PASSWORD)
     with connect() as db, db.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO accounts (id, role, display_name, phone, email, password_hash, demo_only)
             VALUES (%s, %s, %s, %s, %s, %s, true) ON CONFLICT (id) DO NOTHING
         """, [
-            (driver, "driver", "Aditi Shah", DEMO_DRIVER_PHONE, None, None),
+            (driver, "driver", "Aditi Shah", DEMO_DRIVER_PHONE, DEMO_DRIVER_EMAIL, driver_password_hash),
             (operator, "operator", "Rohan Patil", None, "operator@chargelink.test", password_hash.hash("operator-demo-only")),
             (admin, "admin", "ChargeLink Admin", None, "admin@chargelink.test", password_hash.hash("admin-demo-only")),
         ])
+        cursor.execute("""
+            UPDATE accounts SET email = %s, password_hash = %s
+            WHERE id = %s AND role = 'driver' AND demo_only AND password_hash IS NULL
+        """, (DEMO_DRIVER_EMAIL, driver_password_hash, driver))
         cursor.execute("""
             INSERT INTO operator_profiles (account_id, name, operator_type)
             VALUES (%s, 'Pune Charge Co.', 'authorized') ON CONFLICT (account_id) DO NOTHING

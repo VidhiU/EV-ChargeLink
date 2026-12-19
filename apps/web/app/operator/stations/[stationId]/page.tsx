@@ -9,7 +9,9 @@ import { ComplaintCards, Empty, Status, type Complaint } from "@/app/operations-
 import { WorkflowForm } from "@/app/workflow-form";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { operatorTool } from "@/app/operations-actions";
-import { ChargerFields, StationFields } from "../../listing-fields";
+import { StationFields } from "../../listing-fields";
+import { ChargerFields } from "../../charger-fields";
+import { ChargerBatchFields } from "../../charger-batch-fields";
 import { ReviewList } from "../../review-list";
 import { EvidenceDocuments } from "@/app/evidence-ui";
 
@@ -56,6 +58,7 @@ export default async function OperatorStationDetails({ params, searchParams }: {
       <ul className="stack-list">{evidence.map((entry) => <li className="surface roomy stack-list" key={entry.id}>
         <div className="card-heading"><h3>{entry.name} · {titleCase(entry.target)}</h3><Status status={entry.status} /></div>
         <p className="muted">Submitted {istDate(entry.submitted_at)}{entry.verification_outcome && ` · Verification ${titleCase(entry.verification_outcome)}`}</p>
+        {Boolean(entry.findings?.length) && <ul className="activity-list">{entry.findings?.map((finding, index) => <li key={index}>{finding}</li>)}</ul>}
         <EvidenceDocuments documents={entry.documents} operatorDocuments={entry.operator_documents} required={entry.required_documents} />
       </li>)}</ul>
     </section>;
@@ -151,9 +154,11 @@ async function StationAvailability({ station, day, token }: { station: Station; 
           </li>)}
         </ul>
       </section>
-      <details className="surface roomy edit-panel"><summary>Add another charger</summary>
+      <details className="surface roomy edit-panel"><summary>Add chargers</summary>
         <WorkflowForm action={submitListingChange}>{target}<input type="hidden" name="kind" value="charger" />
-          <ChargerFields offerProof={demo} /><button className="green-button" type="submit">Submit charger for review</button>
+          <ChargerBatchFields offerProof={demo} />
+          {demo && <p className="muted">Use synthetic files up to 2 MB each and 8 MB total.</p>}
+          <button className="green-button" type="submit">Submit chargers for review</button>
         </WorkflowForm>
       </details>
     </div>

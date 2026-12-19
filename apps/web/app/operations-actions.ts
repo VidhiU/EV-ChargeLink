@@ -35,6 +35,7 @@ export async function driverTool(_: FormState, form: FormData): Promise<FormStat
       case "favorite":
       case "unfavorite":
         await api(`/api/v1/driver/favorites/${target}`, { method: action === "favorite" ? "PUT" : "DELETE" }, token);
+        revalidatePath("/driver");
         revalidatePath("/driver/favorites");
         revalidatePath(`/driver/stations/${target}`);
         break;
@@ -148,6 +149,8 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
         auto_decisions: form.has("auto_decisions"), approve_threshold: Number(field(form, "approve_threshold")),
         reject_threshold: Number(field(form, "reject_threshold")), audit_percent: Number(field(form, "audit_percent")),
         prior_approvals: Number(field(form, "prior_approvals")),
+        max_auto_chargers: Number(field(form, "max_auto_chargers")),
+        operator_explanation_detail: field(form, "operator_explanation_detail"),
         required_authorized_documents: form.getAll("required_authorized_documents").map(String),
         required_private_documents: form.getAll("required_private_documents").map(String),
       }, "PUT"), token);
