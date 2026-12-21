@@ -5,14 +5,20 @@ import { istDate, istTime } from "@/lib/booking-ui";
 import { readInbox } from "@/app/operations-actions";
 import { Empty, OperationsPage } from "@/app/operations-ui";
 import { WorkflowForm } from "@/app/workflow-form";
+import type { Schema } from "@/lib/contracts";
+import { PushControl } from "./push-control";
 
 type Notice = { id: string; message: string; link: string | null; created_at: string; read_at: string | null };
 
 export default async function NotificationPage() {
   const session = await getSession();
   if (!session) redirect("/");
-  const rows = await api<Notice[]>("/api/v1/notifications", {}, session.token);
+  const [rows, push] = await Promise.all([
+    api<Notice[]>("/api/v1/notifications", {}, session.token),
+    api<Schema["PushConfiguration"]>("/api/v1/notifications/push/configuration", {}, session.token),
+  ]);
   return <OperationsPage account={session.account} title="Notifications">
+    <PushControl publicKey={push.public_key} />
     {!rows.length && <Empty>No notifications yet.</Empty>}
     {rows.some((item) => !item.read_at) && <WorkflowForm action={readInbox}><button className="outline-button">Mark all as read</button></WorkflowForm>}
     <ul className="stack-list">{rows.map((item) => <li className="surface row-card" key={item.id}>

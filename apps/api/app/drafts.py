@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from app.auth import Operator, require_development
 from app.database import Connection, Db, Row
 from app.evidence import ChargerDocument, ChargerProof, SampleProof, StationDocument, StationProof, decode_proof
+from app.gallery import DraftGalleryPhoto, GalleryChanges, normalize_photo
 from app.listings import CONNECTORS, ChargerInput, SetupInput, StationInput, SubmissionResult, create_station_records, validate_listing_proofs
 
 
@@ -46,7 +47,7 @@ class DraftChargerFields(BaseModel):
     schedule: list[DraftInterval] = Field(default_factory=list, max_length=28)
 
 
-class DraftStation(DraftStationFields):
+class DraftStation(DraftStationFields, GalleryChanges):
     documents: list[StationProof] = Field(default_factory=list, max_length=2)
     remove_documents: list[StationDocument] = Field(default_factory=list, max_length=2)
 
@@ -78,6 +79,7 @@ class DraftFileSummary(BaseModel):
 
 class DraftStationView(DraftStationFields):
     documents: list[DraftFileSummary]
+    photos: list[DraftGalleryPhoto] = Field(default_factory=list)
 
 
 class DraftChargerView(DraftChargerFields):
@@ -124,17 +126,27 @@ def merge_item(item: DraftStation | DraftCharger, previous: dict) -> dict:
         require_development()
     for document in item.documents:
         documents[document.document_type] = document.model_dump(mode="json")
-    return {**item.model_dump(mode="json", exclude={"documents", "remove_documents"}), "documents": list(documents.values())}
+    return {**item.model_dump(mode="json", exclude={"documents", "remove_documents", "photos", "remove_photo_slots"}),
+            "documents": list(documents.values())}
 
 
 def merge_content(payload: DraftInput, previous: dict) -> dict:
     previous_chargers = {charger["key"]: charger for charger in previous.get("chargers", [])}
-    station = merge_item(payload.station, previous.get("station", {}))
+    previous_station = previous.get("station", {})
+    station = merge_item(payload.station, previous_station)
+    photos = {photo["slot"]: photo for photo in previous_station.get("photos", [])}
+    for slot in payload.station.remove_photo_slots:
+        photos.pop(slot, None)
+    for photo in payload.station.photos:
+        normalize_photo(photo)
+        photos[photo.slot] = photo.model_dump(mode="json")
+    station["photos"] = [photos[slot] for slot in sorted(photos)]
     chargers = [merge_item(charger, previous_chargers.get(charger.key, {})) for charger in payload.chargers]
     size = sum(len(decode_proof(SampleProof.model_validate(document)))
                for item in [station, *chargers] for document in item["documents"])
+    size += sum(len(decode_proof(SampleProof.model_validate(photo))) for photo in station["photos"])
     if size > DRAFT_FILE_LIMIT:
-        raise HTTPException(422, "Combined draft samples must be no larger than 8 MB.")
+        raise HTTPException(422, "Combined draft samples and gallery photos must be no larger than 8 MB.")
     return {"station": station, "chargers": chargers}
 
 

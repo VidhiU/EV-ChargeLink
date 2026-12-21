@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -14,6 +15,7 @@ from uuid import uuid4
 from unittest.mock import patch
 
 import psycopg
+from PIL import Image
 from psycopg import sql
 
 from app.database import connect
@@ -39,8 +41,17 @@ def charger(reference, power, price, weekday):
             "documents": [proof("charger_datasheet", f"{reference}-spec"), proof("charger_photo", f"{reference}-photo")]}
 
 
+def photo(slot, color):
+    image = Image.new("RGB", (240, 160), color)
+    exif = Image.Exif()
+    exif[0x010E] = "Synthetic private metadata"
+    buffer = BytesIO()
+    image.save(buffer, "JPEG", exif=exif)
+    return {"slot": slot, "filename": f"sample-{slot}.jpg", "base64": base64.b64encode(buffer.getvalue()).decode()}
+
+
 class ChargerBatchTests(unittest.TestCase):
-    def call(self, path, token=None, payload=None, expected=200, method=None):
+    def call(self, path, token=None, payload=None, expected=200, method=None, binary=False):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         if payload is not None:
             headers["Content-Type"] = "application/json"
@@ -53,6 +64,10 @@ class ChargerBatchTests(unittest.TestCase):
         with response:
             self.assertEqual(response.status, expected, f"Unexpected status for {path}")
             body = response.read()
+            if binary:
+                self.assertEqual(response.headers["Content-Type"], "image/jpeg")
+                self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+                return body
             return json.loads(body) if body else None
 
     def verify(self, count):
@@ -90,6 +105,7 @@ class ChargerBatchTests(unittest.TestCase):
                             else:
                                 self.fail("The isolated API did not start.")
                             self.check_batch_workflow()
+                            self.check_gallery_workflow()
                             self.check_draft_workflow()
                         finally:
                             server.terminate()
@@ -177,6 +193,110 @@ class ChargerBatchTests(unittest.TestCase):
         self.assertEqual(len(remaining), 2)
         self.assertTrue(all(item["status"] == "submitted" and item["verification_outcome"] == "pass" for item in remaining))
         self.assertTrue(all(any("minimum prior approvals" in finding for finding in item["findings"]) for item in remaining))
+
+    def check_gallery_workflow(self):
+        sessions = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                               "password": f"{role}-demo-only"})
+                    for role in ("operator", "driver", "admin")}
+        operator, driver, admin = (sessions[role]["token"] for role in ("operator", "driver", "admin"))
+        other = self.call("/auth/operator/signup", payload={"display_name": "Other Gallery Operator", "company": "Other Gallery",
+                                                           "operator_type": "authorized", "email": "other-gallery@example.test",
+                                                           "password": "sample-operator-password"}, expected=201)["token"]
+        unonboarded = self.call("/auth/driver/signup", payload={"display_name": "Gallery Driver", "email": "gallery-driver@example.test",
+                                                                "password": "sample-driver-password"}, expected=201)["token"]
+        fields = station("GalleryRegression")
+        bay = charger("gallery", 30, 45000, 0)
+        first, second, third = photo(1, "red"), photo(2, "green"), photo(3, "blue")
+        invalid = {**first, "base64": base64.b64encode(b"not an image").decode()}
+        for photos in ([invalid], [first, first]):
+            self.call("/operator/stations", operator, {"station": {**fields, "photos": photos}, "chargers": [bay]}, expected=422)
+        self.assertFalse(any(row["name"] == fields["name"] for row in self.call("/operator/stations", operator)))
+
+        draft_fields = {**fields, "latitude": str(fields["latitude"]), "longitude": str(fields["longitude"])}
+        draft_bay = {**bay, "key": "gallery-bay", "power_kw": str(bay["power_kw"]), "price": "450"}
+        draft = self.call("/operator/station-drafts", operator,
+                          {"station": {**draft_fields, "photos": [first, second]}, "chargers": [draft_bay]}, expected=201)
+        draft_path = f"/operator/station-drafts/{draft['id']}"
+        self.assertEqual(draft["station"]["photos"], [{"slot": 1, "filename": first["filename"]},
+                                                       {"slot": 2, "filename": second["filename"]}])
+        self.call(draft_path, other, expected=404)
+        self.call(draft_path, operator, {"version": 1, "station": {**draft_fields, "photos": [invalid]},
+                                         "chargers": [draft_bay]}, method="PUT", expected=422)
+        self.assertEqual(self.call(draft_path, operator)["version"], 1)
+        updated = self.call(draft_path, operator, {"version": 1, "station": {**draft_fields, "remove_photo_slots": [2],
+                            "photos": [third]}, "chargers": [draft_bay]}, method="PUT")
+        self.assertEqual([item["slot"] for item in updated["station"]["photos"]], [1, 3])
+        station_id = self.call(draft_path + "/submit", operator,
+                               {"version": 2, "station": draft_fields, "chargers": [draft_bay]}, expected=201)["id"]
+        listing = lambda: next(row for row in self.call("/operator/stations", operator) if row["id"] == station_id)
+        discovery = "/driver/stations?place=GalleryRegression"
+        public_detail = f"/driver/stations/{station_id}"
+        revision_path = f"/operator/stations/{station_id}/revisions"
+        ids = [item["id"] for item in listing()["photos"]]
+        self.assertEqual(len(ids), 2)
+        image_path = f"/station-photos/{ids[0]}"
+        self.call(image_path, expected=401)
+        for token in (driver, other):
+            self.call(image_path, token, expected=404)
+        for token in (operator, admin):
+            with Image.open(BytesIO(self.call(image_path, token, binary=True))) as image:
+                self.assertEqual(image.size, (240, 160))
+                self.assertEqual(image.format, "JPEG")
+                self.assertFalse(image.getexif())
+        self.assertEqual(self.call(discovery, driver), [])
+
+        self.verify(2)
+        queue = self.call("/admin/reviews", admin)
+        item = next(row for row in queue if row["target"] == "station" and row["name"] == fields["name"])
+        self.assertTrue(any("Gallery photo changes" in value for value in item["findings"]))
+        self.assertEqual([photo["id"] for photo in item["photos"]], ids)
+        self.assertEqual(self.call(discovery, driver), [])
+        self.call(f"/admin/reviews/station/{item['id']}", admin, {"action": "approve"}, expected=204)
+        self.assertEqual(self.call(public_detail, driver)["photo_ids"], ids)
+        self.assertEqual(self.call(discovery, driver)[0]["photo_ids"], ids)
+        approved_bytes = self.call(image_path, driver, binary=True)
+        self.call(image_path, unonboarded, expected=404)
+        self.call(f"/operator/stations/{station_id}/availability/paused", operator, method="POST", expected=204)
+        self.call(image_path, driver, expected=404)
+        self.call(image_path, operator, binary=True)
+        self.call(f"/operator/stations/{station_id}/availability/active", operator, method="POST", expected=204)
+        self.assertEqual(self.call(image_path, driver, binary=True), approved_bytes)
+
+        # Unchanged photos are retained for callers that submit only listing fields.
+        self.call(revision_path, operator, fields, expected=201)
+        self.verify(1)
+        self.assertEqual(listing()["approval_status"], "approved")
+        current_ids = self.call(public_detail, driver)["photo_ids"]
+        self.assertEqual(len(current_ids), 2)
+        self.assertEqual(self.call(f"/station-photos/{current_ids[0]}", driver, binary=True), approved_bytes)
+        self.call(image_path, driver, expected=404)
+        self.call(image_path, admin, binary=True)
+
+        # A replacement stays private while pending and after rejection.
+        self.call(revision_path, operator, {**fields, "photos": [photo(1, "yellow")]}, expected=201)
+        pending_id = listing()["photos"][0]["id"]
+        self.call(f"/station-photos/{pending_id}", driver, expected=404)
+        self.verify(1)
+        item = next(row for row in self.call("/admin/reviews", admin) if row["name"] == fields["name"])
+        self.call(f"/admin/reviews/station/{item['id']}", admin, {"action": "reject", "reason": "Review sample"}, expected=204)
+        self.assertEqual(self.call(public_detail, driver)["photo_ids"], current_ids)
+        self.call(f"/station-photos/{pending_id}", driver, expected=404)
+        self.call(f"/station-photos/{pending_id}", operator, binary=True)
+
+        self.call(revision_path, operator, {**fields, "remove_photo_slots": [1, 3]}, expected=201)
+        self.verify(1)
+        item = next(row for row in self.call("/admin/reviews", admin) if row["name"] == fields["name"])
+        self.assertEqual(item["photos"], [])
+        self.assertEqual(self.call(public_detail, driver)["photo_ids"], current_ids)
+        self.call(f"/admin/reviews/station/{item['id']}", admin, {"action": "approve"}, expected=204)
+        self.assertEqual(self.call(public_detail, driver)["photo_ids"], [])
+        self.call(f"/station-photos/{current_ids[0]}", driver, expected=404)
+        owner_id = sessions["operator"]["account"]["id"]
+        details = self.call(f"/admin/accounts/{owner_id}", admin)
+        history = next(row for row in details["stations"] if row["id"] == station_id)["gallery_history"]
+        self.assertEqual(len(history), 4)
+        self.assertEqual(history[0]["photos"], [])
+        self.assertTrue(history[0]["is_published"])
 
     def check_draft_workflow(self):
         tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",

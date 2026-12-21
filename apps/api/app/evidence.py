@@ -169,7 +169,8 @@ def download_operator_document(document_id: UUID, account: CurrentAccount, db: D
     return private_download(document)
 
 
-def capture_verifications(db: Connection, operator_id: UUID, revisions: list[tuple[Target, UUID]]) -> None:
+def capture_verifications(db: Connection, operator_id: UUID, revisions: list[tuple[Target, UUID]], *,
+                          gallery_review_required: bool = False) -> None:
     profile = db.execute("SELECT operator_type FROM operator_profiles WHERE account_id = %s FOR SHARE", (operator_id,)).fetchone()
     rules = db.execute("SELECT * FROM verification_settings WHERE id FOR SHARE").fetchone()
     policy = document_policy(profile["operator_type"], rules)
@@ -182,6 +183,8 @@ def capture_verifications(db: Connection, operator_id: UUID, revisions: list[tup
         required = policy.station_documents if target == "station" else policy.charger_documents
         snapshot = {**rules, "required_documents": [*policy.required_documents, *required],
                     "prior_approval_count": prior, "batch_charger_count": charger_count}
+        if target == "station" and gallery_review_required:
+            snapshot["gallery_review_required"] = True
         verification = uuid4()
         db.execute("""
             INSERT INTO listing_verifications (id, station_revision_id, charger_revision_id, rules_snapshot, model_version)
@@ -217,4 +220,6 @@ def operator_verification_findings(row: Row) -> list[str]:
         findings.append("The operator has not met the minimum prior approvals.")
     if rules.get("batch_charger_count", 1) > rules.get("max_auto_chargers", 1):
         findings.append("Submission exceeds the automatic decision batch limit.")
+    if rules.get("gallery_review_required"):
+        findings.append("Gallery photo changes require manual review.")
     return findings

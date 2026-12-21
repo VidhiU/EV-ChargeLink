@@ -9,5 +9,5 @@ export function sampleFileError(form: FormData): string | undefined {
     if (item.size > sampleFileLimit) return `${item.name} exceeds the ${sampleFileLimitLabel} limit. Choose a smaller file.`;
     total += item.size;
   }
-  if (total > sampleBatchFileLimit) return "Use sample files totaling no more than 8 MB per submission.";
+  if (total > sampleBatchFileLimit) return "Use files totaling no more than 8 MB per submission.";
 }

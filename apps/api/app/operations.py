@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -16,10 +16,13 @@ from app.schemas import AdminMoneySummary, PayoutDestination
 
 router = APIRouter(tags=["operations"])
 Remark = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
+ComplaintCategory = Literal["charger_fault", "operator_unavailable", "other"]
+ComplaintStatus = Literal["raised", "under_review", "rejected", "resolved", "withdrawn"]
+ComplaintAssignee = Literal["operator", "admin"]
 
 
 class Cancellation(BaseModel):
-    category: Literal["charger_fault", "operator_unavailable", "other"]
+    category: ComplaintCategory
     reason: Remark
 
 
@@ -29,7 +32,7 @@ class Governance(BaseModel):
 
 
 class ComplaintInput(BaseModel):
-    category: Literal["charger_fault", "operator_unavailable", "other"]
+    category: ComplaintCategory
     description: Remark
     photo: SampleProof | None = None
 
@@ -37,6 +40,45 @@ class ComplaintInput(BaseModel):
 class ComplaintDecision(BaseModel):
     action: Literal["review", "resolve", "reject", "withdraw", "escalate"]
     remark: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+
+
+class ComplaintHistoryFilters(BaseModel):
+    booking_id: UUID | None = None
+    station_id: UUID | None = None
+    status: ComplaintStatus | None = None
+    category: ComplaintCategory | None = None
+    assigned_to: ComplaintAssignee | None = None
+    from_date: date | None = None
+    to_date: date | None = None
+    q: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    limit: int | None = Field(default=None, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2_147_483_647)
+
+
+class ComplaintEventRecord(BaseModel):
+    complaint_id: UUID
+    action: str
+    remark: str | None
+    created_at: datetime
+    role: str
+
+
+class ComplaintRecord(BaseModel):
+    id: UUID
+    booking_id: UUID
+    category: ComplaintCategory
+    description: str
+    status: ComplaintStatus
+    assigned_to: ComplaintAssignee
+    appeal_until: datetime | None
+    filename: str | None
+    created_at: datetime
+    driver_id: UUID
+    station_name: str
+    station_id: UUID
+    operator_id: UUID
+    driver_first_name: str
+    events: list[ComplaintEventRecord]
 
 
 class WithdrawalInput(BaseModel):
@@ -67,6 +109,7 @@ class AdminWithdrawalRecord(WithdrawalRecord):
 
 
 EscrowState = Literal["held", "released", "refunded"]
+CancellationFilter = Literal["any", "operator", "admin"]
 
 
 class PaymentRecord(BaseModel):
@@ -84,6 +127,8 @@ class PaymentRecord(BaseModel):
     refunded_at: datetime | None
     refund_amount_paise: int | None
     cancellation_reason: str | None
+    cancelled_at: datetime | None = None
+    cancelled_by_role: str | None = None
 
 
 class WalletSummary(BaseModel):
@@ -138,7 +183,7 @@ def cancel_booking(db: Connection, booking: Row, actor_id: UUID, reason: str) ->
     notify(db, booking["driver_id"], f"cancel:{booking['id']}", f"Your booking was cancelled. {reason}",
            f"/driver/bookings/{booking['id']}")
     notify(db, booking["operator_id"], f"cancel:{booking['id']}", f"A booking was cancelled. {reason}", "/operator/bookings")
-    notify_admins(db, f"cancel:{booking['id']}", f"A booking was cancelled. {reason}", "/admin/payments")
+    notify_admins(db, f"cancel:{booking['id']}", f"A booking was cancelled. {reason}", "/admin/payments?cancellation=any")
     audit(db, "booking_cancelled", booking["id"], actor_id, reason)
 
 
@@ -248,21 +293,32 @@ def complaint_access(actor: Row) -> tuple:
 
 
 @router.get("/complaints")
-def complaints(actor: CurrentAccount, db: Db, booking_id: UUID | None = None, station_id: UUID | None = None) -> list[dict]:
-    return complaint_records(db, actor, booking_id=booking_id, station_id=station_id)
+def complaints(actor: CurrentAccount, db: Db, filters: Annotated[ComplaintHistoryFilters, Query()]) -> list[ComplaintRecord]:
+    rows = complaint_records(db, actor, booking_id=filters.booking_id, station_id=filters.station_id, filters=filters)
+    return [ComplaintRecord.model_validate(row) for row in rows]
 
 
 def complaint_records(db: Connection, actor: Row, *, booking_id: UUID | None = None,
-                      station_id: UUID | None = None, driver_id: UUID | None = None) -> list[dict]:
-    limit = 100
+                      station_id: UUID | None = None, driver_id: UUID | None = None,
+                      filters: ComplaintHistoryFilters | None = None) -> list[dict]:
+    filters = filters or ComplaintHistoryFilters()
+    if filters.from_date and filters.to_date and filters.from_date > filters.to_date:
+        raise HTTPException(422, "The end date must be on or after the start date.")
+    default_limit = 100
     if station_id is not None and actor["role"] == "operator":
         owned_station(db, actor["id"], station_id)
-        limit = None
+        default_limit = None
     rows = db.execute(COMPLAINT_DETAILS + """
         WHERE q.booking_id = coalesce(%s, q.booking_id) AND t.id = coalesce(%s, t.id)
           AND b.driver_id = coalesce(%s, b.driver_id)
-    """ + COMPLAINT_ACCESS + " ORDER BY q.created_at DESC, q.id DESC LIMIT %s",
-        (booking_id, station_id, driver_id, *complaint_access(actor), limit)).fetchall()
+          AND q.status = coalesce(%s, q.status) AND q.category = coalesce(%s, q.category)
+          AND q.assigned_to = coalesce(%s, q.assigned_to)
+          AND q.created_at >= coalesce(%s::date::timestamp AT TIME ZONE 'Asia/Kolkata', '-infinity'::timestamptz)
+          AND q.created_at < coalesce((%s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata', 'infinity'::timestamptz)
+          AND strpos(lower(concat_ws(' ', b.snapshot->>'station_name', q.booking_id::text)), lower(%s)) > 0
+    """ + COMPLAINT_ACCESS + " ORDER BY q.created_at DESC, q.id DESC LIMIT %s OFFSET %s",
+        (booking_id, station_id, driver_id, filters.status, filters.category, filters.assigned_to, filters.from_date,
+         filters.to_date, filters.q, *complaint_access(actor), filters.limit or default_limit, filters.offset)).fetchall()
     by_complaint = {}
     for row in rows:
         row["events"] = []
@@ -469,6 +525,7 @@ def audit_log(_: Admin, db: Db) -> list[dict]:
 
 PAYMENT_RECORDS = """
         SELECT b.id, b.status, b.amount_paise, b.commission_paise, b.confirmed_at, b.cancellation_reason,
+               b.cancelled_at, actor.cancelled_by_role,
                b.amount_paise - b.commission_paise AS operator_share_paise, b.settled_at,
                b.snapshot->>'station_name' AS station_name, t.operator_id, o.name AS operator_name,
                CASE WHEN r.booking_id IS NOT NULL THEN 'refunded' WHEN b.status = 'completed' THEN 'released'
@@ -476,30 +533,38 @@ PAYMENT_RECORDS = """
         FROM bookings b JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id
         JOIN stations t ON t.id = c.station_id JOIN operator_profiles o ON o.account_id = t.operator_id
         LEFT JOIN booking_refunds r ON r.booking_id = b.id
+        LEFT JOIN LATERAL (
+            SELECT a.role AS cancelled_by_role FROM audit_log l LEFT JOIN accounts a ON a.id = l.actor_id
+            WHERE l.target_id = b.id AND l.action = 'booking_cancelled' AND b.status = 'cancelled'
+            ORDER BY l.created_at DESC, l.id DESC LIMIT 1
+        ) actor ON true
         WHERE b.confirmed_at IS NOT NULL
 """
 
 
 def payment_records(db: Connection, operator_id: UUID | None, state: EscrowState | None,
-                    limit: int, offset: int) -> list[PaymentRecord]:
+                    limit: int, offset: int, cancellation: CancellationFilter | None = None) -> list[PaymentRecord]:
     return [PaymentRecord.model_validate(row) for row in db.execute("SELECT * FROM (" + PAYMENT_RECORDS + """
         ) payments WHERE operator_id = coalesce(%s, operator_id) AND escrow_status = coalesce(%s, escrow_status)
+          AND (%s::text IS NULL OR (status = 'cancelled' AND (%s = 'any' OR cancelled_by_role = %s)))
         ORDER BY confirmed_at DESC, id DESC LIMIT %s OFFSET %s
-    """, (operator_id, state, limit, offset))]
+    """, (operator_id, state, cancellation, cancellation, cancellation, limit, offset))]
 
 
 @router.get("/operator/wallet/entries")
 def wallet_entries(operator: Operator, db: Db, state: EscrowState | None = None,
                    limit: Annotated[int, Query(ge=1, le=250)] = 25,
-                   offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0) -> list[PaymentRecord]:
-    return payment_records(db, operator["id"], state, limit, offset)
+                   offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+                   cancellation: CancellationFilter | None = None) -> list[PaymentRecord]:
+    return payment_records(db, operator["id"], state, limit, offset, cancellation)
 
 
 @router.get("/admin/payments")
 def payments(_: Admin, db: Db, state: EscrowState | None = None,
              limit: Annotated[int, Query(ge=1, le=250)] = 250,
-             offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0) -> list[PaymentRecord]:
-    return payment_records(db, None, state, limit, offset)
+             offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+             cancellation: CancellationFilter | None = None) -> list[PaymentRecord]:
+    return payment_records(db, None, state, limit, offset, cancellation)
 
 
 @router.get("/admin/payments/summary")

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { istDate, istTime, titleCase } from "@/lib/booking-ui";
-import type { Identity, Role } from "@/lib/contracts";
+import type { Identity, Role, Schema } from "@/lib/contracts";
 import { adminTool, complaintTool, operatorTool } from "./operations-actions";
 import { WorkflowForm } from "./workflow-form";
 import { WorkspaceHeader } from "./workspace-header";
@@ -24,12 +24,7 @@ export function Status({ status }: { status: string }) {
   return <span className={`badge ${green ? "green" : "subtle"}`}>{titleCase(status)}</span>;
 }
 
-export type Complaint = {
-  id: string; booking_id: string; station_id: string; category: string; description: string; status: string;
-  assigned_to: "operator" | "admin"; appeal_until: string | null; station_name: string;
-  filename: string | null; driver_first_name: string; created_at: string;
-  events: { action: string; remark: string | null; role: string; created_at: string }[];
-};
+export type Complaint = Schema["ComplaintRecord"];
 
 export function ComplaintCards({ items, role }: { items: Complaint[]; role: Role }) {
   if (!items.length) return <Empty>No charging complaints yet.</Empty>;
@@ -48,6 +43,7 @@ export function ComplaintCard({ item, role, onBookingPage = false }: { item: Com
     <div className="card-heading"><h2>{onBookingPage ? "Charging complaint" : item.station_name}</h2><Status status={item.status} /></div>
     <p className="muted">{titleCase(item.category)} · {istDate(item.created_at)}
       {role !== "driver" && ` · ${item.driver_first_name}`}</p>
+    <p className="muted">Assigned to {titleCase(item.assigned_to)} · Booking {item.booking_id}</p>
     <p>{item.description}</p>
     {item.filename && <a className="outline-button" href={`/api/complaint-photo/${item.id}`}>Download attachment</a>}
     <ul className="activity-list">{item.events.map((event, i) => <li key={`${event.created_at}-${i}`}>

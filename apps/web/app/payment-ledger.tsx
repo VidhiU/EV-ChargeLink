@@ -6,14 +6,16 @@ import { Empty, Status } from "./operations-ui";
 
 const pageSize = 25;
 const states = ["held", "released", "refunded"] as const;
+const cancellations = ["any", "operator", "admin"] as const;
 
 export function ledgerFilters(search: HistorySearch) {
   const requested = searchValue(search.state);
   const state = states.find((value) => value === requested);
+  const cancellation = cancellations.find((value) => value === searchValue(search.cancellation));
   const requestedOffset = Number(searchValue(search.offset) ?? 0);
   const offset = Number.isSafeInteger(requestedOffset) && requestedOffset >= 0 && requestedOffset <= 2_147_483_647
     ? requestedOffset : 0;
-  return { state, offset, request: query({ state, offset: String(offset), limit: String(pageSize + 1) }) };
+  return { state, cancellation, offset, request: query({ state, cancellation, offset: String(offset), limit: String(pageSize + 1) }) };
 }
 
 export function PaymentLedger({ records, filters, admin = false }: {
@@ -22,17 +24,25 @@ export function PaymentLedger({ records, filters, admin = false }: {
   admin?: boolean;
 }) {
   const path = admin ? "/admin/payments" : "/operator/wallet";
-  const { state, offset } = filters;
+  const { state, cancellation, offset } = filters;
   const hasNext = records.length > pageSize;
   return <section className="stack-list">
     <h2>{admin ? "Booking payments" : "Booking earnings"}</h2>
     <form action={path} className="surface roomy history-filters" aria-label="Filter payment ledger">
-      <label className="field-label">Escrow status
-        <select className="field" name="state" defaultValue={state ?? ""}>
-          <option value="">All payments</option>
-          {states.map((value) => <option value={value} key={value}>{titleCase(value)}</option>)}
-        </select>
-      </label>
+      <div className="history-filter-fields">
+        <label className="field-label">Escrow status
+          <select className="field" name="state" defaultValue={state ?? ""}>
+            <option value="">All payments</option>
+            {states.map((value) => <option value={value} key={value}>{titleCase(value)}</option>)}
+          </select>
+        </label>
+        <label className="field-label">Cancellations
+          <select className="field" name="cancellation" defaultValue={cancellation ?? ""}>
+            <option value="">All bookings</option><option value="any">Cancelled bookings</option>
+            <option value="operator">Cancelled by operator</option><option value="admin">Cancelled by admin</option>
+          </select>
+        </label>
+      </div>
       <HistoryFilterActions resetHref={path} />
     </form>
     {!records.length ? <Empty>No matching booking payments.</Empty> : <div className="surface table-scroll">
@@ -47,12 +57,15 @@ export function PaymentLedger({ records, filters, admin = false }: {
           {record.refund_amount_paise != null && <p>{rupees(record.refund_amount_paise)} refunded</p>}
           {record.refunded_at && <small>{istDate(record.refunded_at)}</small>}
           {record.escrow_status === "released" && record.settled_at && <small>{istDate(record.settled_at)}</small>}
-          {record.cancellation_reason && <p>{record.cancellation_reason}</p>}</td>
+          {record.cancellation_reason && <div><p>{record.cancellation_reason}</p>
+            {record.cancelled_at && <small>Cancelled {istDate(record.cancelled_at)} · {istTime(record.cancelled_at)} IST
+              {record.cancelled_by_role && ` · ${titleCase(record.cancelled_by_role)}`}</small>}
+          </div>}</td>
       </tr>)}</tbody></table>
     </div>}
     {(offset > 0 || hasNext) && <nav className="inline-form" aria-label="Ledger pages">
-      {offset > 0 && <Link className="outline-button" href={path + query({ state, offset: String(Math.max(0, offset - pageSize)) })}>Previous page</Link>}
-      {hasNext && <Link className="outline-button" href={path + query({ state, offset: String(offset + pageSize) })}>Next page</Link>}
+      {offset > 0 && <Link className="outline-button" href={path + query({ state, cancellation, offset: String(Math.max(0, offset - pageSize)) })}>Previous page</Link>}
+      {hasNext && <Link className="outline-button" href={path + query({ state, cancellation, offset: String(offset + pageSize) })}>Next page</Link>}
     </nav>}
   </section>;
 }

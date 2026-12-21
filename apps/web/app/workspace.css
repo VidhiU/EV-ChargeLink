@@ -101,6 +101,9 @@ textarea.field { resize: vertical; }
 .charger-batch-card { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
 .charger-batch-card > .outline-button { justify-self: start; }
 .sample-document-field { display: grid; gap: 6px; margin-bottom: 7px; }
+.gallery-field-grid, .gallery-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.gallery-photo-preview { display: grid; gap: 5px; font-size: .78rem; overflow-wrap: anywhere; }
+.gallery-photo-preview img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; }
 .draft-discard summary { color: var(--muted); cursor: pointer; font-size: .84rem; }
 .draft-discard .outline-button { margin-top: 6px; }
 .workflow-form > .form-fields > .green-button, .workflow-form > .form-fields > .outline-button { justify-self: start; }
@@ -178,6 +181,10 @@ textarea.field { resize: vertical; }
 .gallery-thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
 .gallery-thumbs img { display: block; width: 100%; height: 64px; object-fit: cover; border-radius: 8px; }
 .gallery-thumbs img:last-child { grid-column: 1 / -1; }
+.uploaded-gallery-thumbs { display: flex; gap: 7px; margin-top: 7px; }
+.uploaded-gallery-thumbs button { flex: 1; max-width: 25%; padding: 2px; border: 2px solid transparent; border-radius: 8px; background: transparent; cursor: pointer; }
+.uploaded-gallery-thumbs button[aria-pressed="true"] { border-color: var(--teal); }
+.uploaded-gallery-thumbs img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; height: auto; border-radius: 4px; }
 .station-copy { padding-top: 8px; }
 .station-copy h1 { margin-top: 13px; }
 .amenities { margin-top: 28px; }

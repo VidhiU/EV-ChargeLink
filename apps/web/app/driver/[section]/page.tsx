@@ -3,8 +3,9 @@ import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
 import type { Schema } from "@/lib/contracts";
 import { driverTool } from "@/app/operations-actions";
-import { ComplaintCards, Empty, OperationsPage } from "@/app/operations-ui";
-import type { Complaint } from "@/app/operations-ui";
+import { Empty, OperationsPage } from "@/app/operations-ui";
+import { ComplaintHistory } from "@/app/complaint-history";
+import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { WorkflowForm } from "@/app/workflow-form";
 import { ReportIssueForm } from "../report-issue-form";
 
@@ -12,7 +13,7 @@ type Favorite = { id: string; name: string; location: string; availability_statu
 
 export default async function DriverPage({ params, searchParams }: {
   params: Promise<{ section: string }>;
-  searchParams: Promise<{ booking?: string }>;
+  searchParams: Promise<HistorySearch>;
 }) {
   const { section } = await params;
   const { account, token } = await requireWorkspace("driver");
@@ -31,10 +32,10 @@ export default async function DriverPage({ params, searchParams }: {
     </OperationsPage>;
   }
   if (section === "complaints") {
-    const rows = await api<Complaint[]>("/api/v1/complaints", {}, token);
-    const { booking } = await searchParams;
+    const search = await searchParams;
+    const booking = searchValue(search.booking);
     let selected: Schema["BookingView"] | null = null;
-    if (booking && !rows.some((row) => row.booking_id === booking)) {
+    if (booking) {
       try {
         selected = await api<Schema["BookingView"]>(`/api/v1/driver/bookings/${booking}`, {}, token);
       } catch (error) {
@@ -45,7 +46,7 @@ export default async function DriverPage({ params, searchParams }: {
       {selected?.can_report_issue && <section className="surface roomy"><h2>Report an issue at {selected.station_name}</h2>
         <ReportIssueForm bookingId={selected.id} />
       </section>}
-      <ComplaintCards items={rows} role="driver" />
+      <ComplaintHistory role="driver" token={token} search={search} path="/driver/complaints" />
     </OperationsPage>;
   }
   notFound();

@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
-import { amenities, demoStationId, query, rupees } from "@/lib/booking-ui";
+import { amenities, demoStationRevisionId, query, rupees } from "@/lib/booking-ui";
 import type { Schema, Vehicle } from "@/lib/contracts";
 import { readDriverLocation } from "@/lib/driver-location";
 import { defaultMapTileUrl } from "@/lib/map-style";
@@ -98,7 +98,9 @@ export default async function DriverDiscovery({ searchParams }: {
                 <p className="muted">{station.location}</p>
                 {station.distance_km != null && <p className="muted">About {station.distance_km.toFixed(1)} km away</p>}
                 {station.rating != null && <p className="muted">★ {station.rating.toFixed(1)} ({station.review_count})</p>}
-                {station.id === demoStationId && <Image className="listing-photo" src="/design/discovery-station.jpg" width={512} height={279} alt="Covered EV chargers at the sample station" />}
+                {station.photo_ids?.length ? <Image unoptimized className="listing-photo" src={`/api/station-photos/${station.photo_ids[0]}`}
+                  width={512} height={279} alt={`${station.name} charging station`} /> :
+                  station.published_revision_id === demoStationRevisionId && process.env.SHOW_DEMO_ACCOUNTS === "true" && <Image className="listing-photo" src="/design/discovery-station.jpg" width={512} height={279} alt="Covered EV chargers at the sample station" />}
                 <div className="discovery-spec">
                   <div><small>Compatible bays shown</small><strong>{station.chargers.length}</strong></div>
                   <div><small>Hourly rate from</small><strong>{rupees(Math.min(...station.chargers.map((charger) => charger.price_per_hour_paise)))}</strong></div>

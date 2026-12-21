@@ -4,8 +4,9 @@ import { api, requireWorkspace } from "@/lib/api";
 import { istDate, istTime, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { operatorTool } from "@/app/operations-actions";
-import { AppealCards, ComplaintCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
-import type { Appeal, Complaint } from "@/app/operations-ui";
+import { AppealCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
+import type { Appeal } from "@/app/operations-ui";
+import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { ReviewList } from "../review-list";
 import { ledgerFilters, PaymentLedger } from "@/app/payment-ledger";
@@ -19,8 +20,9 @@ export default async function OperatorPage({ params, searchParams }: { params: P
     return <OperationsPage account={account} title="Listing appeals"><AppealCards rows={rows} /></OperationsPage>;
   }
   if (section === "complaints") {
-    const complaints = await api<Complaint[]>("/api/v1/complaints", {}, token);
-    return <OperationsPage account={account} title="Complaints & resolution"><ComplaintCards items={complaints} role="operator" /></OperationsPage>;
+    return <OperationsPage account={account} title="Complaints & resolution">
+      <ComplaintHistory role="operator" token={token} search={await searchParams} path="/operator/complaints" />
+    </OperationsPage>;
   }
   if (section === "reviews") {
     const reviews = await api<Schema["StationReview"][]>("/api/v1/operator/reviews", {}, token);

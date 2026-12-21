@@ -6,6 +6,7 @@ import { WorkspaceHeader } from "@/app/workspace-header";
 import { WorkflowForm } from "@/app/workflow-form";
 import { decideReview } from "@/app/booking-actions";
 import { EvidenceDocuments } from "@/app/evidence-ui";
+import { GalleryPreviews } from "@/app/gallery-photos";
 
 export default async function ManualReviewQueue({ searchParams }: { searchParams: Promise<{ selected?: string; q?: string }> }) {
   const { account, token } = await requireWorkspace("admin");
@@ -49,6 +50,13 @@ export default async function ManualReviewQueue({ searchParams }: { searchParams
                 <dt>{label}</dt><dd>{detail}</dd>
               </div>)}
             </dl>
+            {item.target === "station" && <section className="stack-list">
+              <h3>Proposed driver gallery</h3>
+              {item.photos?.length ? <>
+                <p className="muted">Check the charging location and image content. Private-host photos must preserve the approximate address. Approved photos are visible to drivers.</p>
+                <GalleryPreviews photos={item.photos} />
+              </> : <p className="muted">No gallery photos in the proposed revision.</p>}
+            </section>}
             <h3>Uploaded Verification Documents</h3>
             <EvidenceDocuments documents={item.documents ?? []} operatorDocuments={item.operator_documents ?? []}
               required={item.required_documents ?? []} checks={item.checks ?? []} />

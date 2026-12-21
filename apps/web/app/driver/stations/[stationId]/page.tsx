@@ -3,12 +3,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
-import { demoStationId, istDay, istRange, query, rupees } from "@/lib/booking-ui";
+import { demoStationRevisionId, istDay, istRange, query, rupees } from "@/lib/booking-ui";
 import type { Schema, Vehicle } from "@/lib/contracts";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { WorkflowForm } from "@/app/workflow-form";
 import { holdBooking } from "@/app/booking-actions";
 import { driverTool } from "@/app/operations-actions";
+import { StationGallery } from "../../station-gallery";
 
 const stationGallery = [230, 230, 236, 230];
 
@@ -46,14 +47,17 @@ export default async function DriverStationPage({ params, searchParams }: {
   const saved = favorites.some((row) => row.id === station.id);
   const rateLimit = charger.charger_type === "AC" ? vehicle?.max_ac_kw : vehicle?.max_dc_kw;
   const vehiclePower = rateLimit == null ? null : Number(rateLimit);
+  const photoIds = station.photo_ids ?? [];
+  const sampleGallery = !photoIds.length && station.published_revision_id === demoStationRevisionId && process.env.SHOW_DEMO_ACCOUNTS === "true";
 
   return (
     <>
       <WorkspaceHeader account={account} active="/driver" vehicle={vehicle} />
       <main className="flow-page station-page">
         <Link href={`/driver${query({ vehicle: vehicle?.id })}`} className="breadcrumb">← Find Stations</Link>
-        <div className={`surface station-overview ${station.id === demoStationId ? "has-gallery" : ""}`}>
-          {station.id === demoStationId && <div className="station-gallery">
+        <div className={`surface station-overview ${photoIds.length || sampleGallery ? "has-gallery" : ""}`}>
+          {!!photoIds.length && <StationGallery ids={photoIds} stationName={station.name} stationType={station.station_type} />}
+          {sampleGallery && <div className="station-gallery">
             <div className="gallery-main">
               <Image src="/design/station-main.jpg" width={512} height={279} alt="A car plugged into a covered charging bay" priority />
               <span className="badge green gallery-label">Authorized station</span>

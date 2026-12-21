@@ -42,6 +42,10 @@ async function categorizedDocuments(form: FormData, types: readonly string[], pr
 }
 
 async function stationData(form: FormData) {
+  const photos = await Promise.all([1, 2, 3, 4].map(async (slot) => {
+    const photo = await sampleProof(form, `gallery_photo_${slot}`);
+    return photo ? { ...photo, slot } : undefined;
+  }));
   return {
     name: value(form, "station_name"),
     station_type: value(form, "station_type"),
@@ -52,6 +56,8 @@ async function stationData(form: FormData) {
     facilities: form.getAll("facilities").map(String),
     proof: await sampleProof(form, "station_proof"),
     documents: await categorizedDocuments(form, ["setup_photo", "installation_photo"]),
+    photos: photos.filter((photo) => photo !== undefined),
+    remove_photo_slots: form.getAll("remove_photo_slot").map(Number),
   };
 }
 

@@ -5,7 +5,8 @@ import { istDate, istDay, istRange, query, rupees, titleCase } from "@/lib/booki
 import type { Schema, Station } from "@/lib/contracts";
 import { submitListingChange } from "@/app/booking-actions";
 import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
-import { ComplaintCards, Empty, Status, type Complaint } from "@/app/operations-ui";
+import { Empty, Status } from "@/app/operations-ui";
+import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { operatorTool } from "@/app/operations-actions";
@@ -14,6 +15,7 @@ import { ChargerFields } from "../../charger-fields";
 import { ChargerBatchFields } from "../../charger-batch-fields";
 import { ReviewList } from "../../review-list";
 import { EvidenceDocuments } from "@/app/evidence-ui";
+import { GalleryPreviews } from "@/app/gallery-photos";
 
 const awaiting = new Set(["submitted", "under_review", "resubmitted"]);
 
@@ -39,8 +41,9 @@ export default async function OperatorStationDetails({ params, searchParams }: {
 
   let content: React.ReactNode;
   if (view === "complaints") {
-    const items = await api<Complaint[]>(`/api/v1/complaints${query({ station_id: station.id })}`, {}, token);
-    content = <section className="stack-list"><h2>Station complaints</h2><ComplaintCards items={items} role="operator" /></section>;
+    content = <section className="stack-list"><h2>Station complaints</h2>
+      <ComplaintHistory role="operator" token={token} search={search} path={path} stationId={station.id} stationView />
+    </section>;
   } else if (view === "reviews") {
     const report = await api<Schema["OperatorStationReviews"]>(`/api/v1/operator/stations/${station.id}/reviews`, {}, token);
     content = <section className="stack-list">
@@ -59,6 +62,9 @@ export default async function OperatorStationDetails({ params, searchParams }: {
         <div className="card-heading"><h3>{entry.name} · {titleCase(entry.target)}</h3><Status status={entry.status} /></div>
         <p className="muted">Submitted {istDate(entry.submitted_at)}{entry.verification_outcome && ` · Verification ${titleCase(entry.verification_outcome)}`}</p>
         {Boolean(entry.findings?.length) && <ul className="activity-list">{entry.findings?.map((finding, index) => <li key={index}>{finding}</li>)}</ul>}
+        {entry.target === "station" && <div><h4>Driver gallery for this revision</h4>
+          {entry.photos?.length ? <GalleryPreviews photos={entry.photos} /> : <p className="muted">No photos.</p>}
+        </div>}
         <EvidenceDocuments documents={entry.documents} operatorDocuments={entry.operator_documents} required={entry.required_documents} />
       </li>)}</ul>
     </section>;

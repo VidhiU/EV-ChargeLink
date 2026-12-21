@@ -14,7 +14,8 @@ from app.database import Connection, Db, Row
 from app.evidence import (ChargerProof, DocumentType, EvidenceCheck, EvidenceFile, SampleProof, StationProof,
                           capture_verifications, decode_proof, operator_verification_findings, private_download)
 from app.events import audit, notify, notify_admins
-from app.schemas import ContactEmail, DriverProfile, Phone, VehicleSummary
+from app.gallery import GalleryChanges, gallery_by_revision, gallery_requires_review, save_gallery
+from app.schemas import ContactEmail, DriverProfile, GalleryPhoto, Phone, VehicleSummary
 
 
 router = APIRouter(tags=["listings"])
@@ -50,7 +51,7 @@ def validate_listing_proofs(proof: SampleProof | None, documents: list[StationPr
         raise ValueError("Attach one file per document type.")
 
 
-class StationInput(BaseModel):
+class StationInput(GalleryChanges):
     name: Name
     station_type: Literal["authorized", "private"]
     address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -157,6 +158,7 @@ class ReviewItem(BaseModel):
     operator_documents: list[EvidenceFile] = Field(default_factory=list)
     required_documents: list[DocumentType] = Field(default_factory=list)
     checks: list[EvidenceCheck] = Field(default_factory=list)
+    photos: list[GalleryPhoto] = Field(default_factory=list)
 
 
 class ListingEvidence(BaseModel):
@@ -170,6 +172,7 @@ class ListingEvidence(BaseModel):
     documents: list[EvidenceFile]
     operator_documents: list[EvidenceFile]
     required_documents: list[DocumentType]
+    photos: list[GalleryPhoto] = Field(default_factory=list)
 
 
 class ReviewDecisionInput(BaseModel):
@@ -270,6 +273,9 @@ def next_submission_state(db: Connection, target: TARGET, parent_id: UUID) -> st
 
 
 def insert_station_revision(db: Connection, station_id: UUID, payload: StationInput, state: str) -> UUID:
+    previous = db.execute("""
+        SELECT id FROM station_revisions WHERE station_id = %s ORDER BY created_at DESC, id DESC LIMIT 1
+    """, (station_id,)).fetchone()
     revision = uuid4()
     db.execute("""
         INSERT INTO station_revisions (id, station_id, name, station_type, address, public_area,
@@ -278,6 +284,7 @@ def insert_station_revision(db: Connection, station_id: UUID, payload: StationIn
     """, (revision, station_id, payload.name, payload.station_type, payload.address, payload.public_area,
           payload.latitude, payload.longitude, Jsonb(payload.facilities), state))
     save_proofs(db, payload.proof, payload.documents, "station", revision)
+    save_gallery(db, revision, previous["id"] if previous else None, payload)
     return revision
 
 
@@ -311,7 +318,7 @@ def create_station_records(db: Connection, operator_id: UUID, payload: SetupInpu
     chargers = insert_chargers(db, station, payload.charger_items())
     revisions: list[tuple[TARGET, UUID]] = [("station", revision)]
     revisions.extend(("charger", rev) for _, rev in chargers)
-    capture_verifications(db, operator_id, revisions)
+    capture_verifications(db, operator_id, revisions, gallery_review_required=gallery_requires_review(db, revision))
     notify_admins(db, f"listing:new:{station}", "A new station and its chargers need review.", "/admin/reviews")
     return station
 
@@ -327,7 +334,7 @@ def create_station(payload: SetupInput, operator: Operator, db: Db) -> Submissio
 def revise_station(station_id: UUID, payload: StationInput, operator: Operator, db: Db) -> SubmissionResult:
     owned_station(db, operator["id"], station_id, lock=True)
     revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
-    capture_verifications(db, operator["id"], [("station", revision)])
+    capture_verifications(db, operator["id"], [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
     notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
     db.commit()
     return SubmissionResult(id=station_id)
@@ -372,8 +379,9 @@ def attach_review_evidence(db: Connection, rows: list[Row]) -> None:
         return
     by_revision = {row["id"]: row for row in rows}
     by_verification = {row["verification_id"]: row for row in rows if row["verification_id"]}
+    galleries = gallery_by_revision(db, [row["id"] for row in rows if row["target"] == "station"])
     for row in rows:
-        row.update(documents=[], operator_documents=[])
+        row.update(documents=[], operator_documents=[], photos=galleries.get(row["id"], []))
     for proof in db.execute("""
         SELECT id, coalesce(station_revision_id, charger_revision_id) AS revision_id, filename, document_type, created_at
         FROM submission_proofs WHERE station_revision_id = ANY(%s) OR charger_revision_id = ANY(%s)
