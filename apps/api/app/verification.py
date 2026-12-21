@@ -143,11 +143,14 @@ def run_verification(db: Connection) -> None:
     prior_approvals = rules.get("prior_approval_count", item["prior_approvals"])
     batch_size = rules.get("batch_charger_count", 1)
     batch_limit = rules.get("max_auto_chargers", 1)
+    if rules.get("gallery_review_required"):
+        findings.append("Gallery photo changes require manual review of image content and location privacy.")
     if prior_approvals < rules["prior_approvals"]:
         findings.append("This operator has not reached the minimum prior approvals.")
     if batch_size > batch_limit:
         findings.append(f"This submission contains {batch_size} chargers, above the automatic decision limit of {batch_limit}. Manual review is required.")
-    eligible = (rules["auto_decisions"] and not duplicate and prior_approvals >= rules["prior_approvals"]
+    eligible = (rules["auto_decisions"] and not duplicate and not rules.get("gallery_review_required")
+                and prior_approvals >= rules["prior_approvals"]
                 and batch_size <= batch_limit
                 and item["approval_status"] in ("submitted", "resubmitted"))
     decision = None

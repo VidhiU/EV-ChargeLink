@@ -9,6 +9,7 @@ import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { WorkflowForm } from "@/app/workflow-form";
 import { listingStates, operatorTypes } from "../operator-labels";
 import { documentLabel, ProfileDocumentResult } from "@/app/evidence-ui";
+import { GalleryPreviews } from "@/app/gallery-photos";
 
 type AdminStation = {
   id: string; name: string; address: string; approval_status: string; availability_status: string; archived_at: string | null;
@@ -17,6 +18,7 @@ type AdminStation = {
     charger_type: string; power_kw: number; approval_status: string }[];
   evidence: { id: string; filename: string; document_type: string; created_at: string; target: "station" | "charger"; connector_type: string | null;
     outcome: string | null; confidence: number | null; findings: string[] | null; completed_at: string | null }[];
+  gallery_history: { revision_id: string; approval_status: string; is_published: boolean; created_at: string; photos: Schema["GalleryPhoto"][] }[];
 };
 
 type AccountDetails = Schema["AccountDirectoryEntry"] & {
@@ -124,6 +126,14 @@ function StationCard({ station }: { station: AdminStation }) {
           </dl>
         </li>)}</ul>
       </details>
+      {station.gallery_history.some((gallery) => gallery.photos.length) && <details className="edit-panel">
+        <summary>Station gallery history</summary>
+        <ul className="stack-list">{station.gallery_history.map((gallery) => <li className="tinted-panel stack-list" key={gallery.revision_id}>
+          <div className="card-heading"><strong>{istDate(gallery.created_at)} · {istTime(gallery.created_at)} IST</strong>
+            <Status status={gallery.is_published ? "published" : gallery.approval_status} /></div>
+          {gallery.photos.length ? <GalleryPreviews photos={gallery.photos} /> : <p className="muted">No gallery photos.</p>}
+        </li>)}</ul>
+      </details>}
       {station.evidence.length > 0 && <details className="edit-panel"><summary>Listing evidence ({station.evidence.length})</summary>
         <ul className="activity-list">{station.evidence.map((proof) => <li key={proof.id}>
           <div className="card-heading"><strong>{documentLabel(proof.document_type)} · {proof.filename}</strong>

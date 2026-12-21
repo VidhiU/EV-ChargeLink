@@ -47,9 +47,24 @@ Operators can add charger batches to an existing station from its details page. 
 
 Use **Save draft** on the new station form to pause unfinished station and charger setup, including optional synthetic samples. Resume or discard drafts from **My Stations**. The draft enters verification only after **Submit for review**. Admins can select short or detailed operator verification explanations under **More → Verification**.
 
+Use **Driver gallery photos** during station setup or when submitting station changes. Pick up to four still JPEG, PNG or WebP images. The form accepts files up to 2 MB each and 8 MB in total including private proof samples. Gallery files can also be saved in an initial setup draft. The admin previews proposed images in **Review Queue** and approves the station revision. Drivers then see the approved cover in discovery and can switch between photos on the station page. The original published gallery stays visible during review. Use synthetic gallery images in development.
+
 The driver map shows a station's average rating and a heart for saving or removing a favorite. Switching the selected vehicle immediately updates the compatible charger results. The station booking page also shows rated power guidance when the vehicle's charging limit is known.
 
+### Browser notifications
+
+For booking, complaint, verification and other alerts on supported browsers, configure local Web Push credentials once and restart the services.
+
+```sh
+python3 scripts/configure_web_push.py --subject https://github.com/VidhiU/EV-ChargeLink
+docker compose up -d --build --wait
+```
+
+Open **More → Notifications** in any role and select **Enable browser notifications**. Grant the browser's permission prompt. Alerts remain enabled for the active sign-in session and can be disabled on the same page. Use a persistent signing key, a public contact URI and HTTPS in a deployed environment. The key generator keeps the private key in the ignored `.env` file.
+
 Use **More → My profile** or **More → Operator profile** to edit account information. Operators can select a simulated payout destination and view held, released or refunded booking earnings under **Wallet & Payouts**. Admins can open **Payments & Escrow**, **Withdrawals**, and **Users** to review these records.
+
+Open **More → Complaints** in each workspace to search by station or booking reference and filter by category, status, assigned team, or date. The lists provide 25 records per page, and each complaint includes its status history. Operators can apply the same filters within a station. Admins can follow **Review operator cancellations** to find cancelled bookings and refunded amounts, with cancellation reasons and recorded actor roles.
 
 ## Development checks
 
@@ -59,7 +74,9 @@ docker compose exec -T api python - < apps/api/tests/test_tokens.py
 docker compose exec -T api python - < apps/api/tests/test_driver_auth.py
 docker compose exec -T api python - < apps/api/tests/test_station_discovery.py
 docker compose exec -T api python - < apps/api/tests/test_charger_batch.py
+docker compose exec -T api python - < apps/api/tests/test_complaint_history.py
 docker compose exec -T api python - < apps/api/tests/test_geocoding.py
+docker compose exec -T api python - < apps/api/tests/test_web_push.py
 curl --fail http://127.0.0.1:8000/health
 cd apps/web
 npm ci

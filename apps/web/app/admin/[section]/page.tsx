@@ -1,10 +1,12 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
 import { istDate, istTime, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { adminTool } from "@/app/operations-actions";
-import { AppealCards, ComplaintCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
-import type { Appeal, Complaint } from "@/app/operations-ui";
+import { AppealCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
+import type { Appeal } from "@/app/operations-ui";
+import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { ledgerFilters, PaymentLedger } from "@/app/payment-ledger";
 import type { HistorySearch } from "@/app/booking-history-filters";
@@ -74,8 +76,10 @@ export default async function AdminPage({ params, searchParams }: {
     </OperationsPage>;
   }
   if (section === "complaints") {
-    const complaints = await api<Complaint[]>("/api/v1/complaints", {}, token);
-    return <OperationsPage account={account} title="Complaint oversight"><ComplaintCards items={complaints} role="admin" /></OperationsPage>;
+    return <OperationsPage account={account} title="Complaint oversight">
+      <Link className="outline-button" href="/admin/payments?cancellation=operator">Review operator cancellations</Link>
+      <ComplaintHistory role="admin" token={token} search={await searchParams} path="/admin/complaints" />
+    </OperationsPage>;
   }
   if (section === "payments") {
     const filters = ledgerFilters(await searchParams);

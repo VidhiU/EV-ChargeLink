@@ -31,6 +31,8 @@ services:
       <<: *api-environment
       JWT_SECRET: "${CHARGELINK_JWT_SECRET:-}"
       GEOCODER_URL: "${CHARGELINK_GEOCODER_URL:-}"
+      WEB_PUSH_PRIVATE_KEY: "${CHARGELINK_WEB_PUSH_PRIVATE_KEY:-}"
+      WEB_PUSH_SUBJECT: "${CHARGELINK_WEB_PUSH_SUBJECT:-}"
     ports:
       - "127.0.0.1:${CHARGELINK_API_PORT:-8000}:8000"
     depends_on:
@@ -44,7 +46,10 @@ services:
 
   worker:
     build: ./apps/api
-    environment: *api-environment
+    environment:
+      <<: *api-environment
+      WEB_PUSH_PRIVATE_KEY: "${CHARGELINK_WEB_PUSH_PRIVATE_KEY:-}"
+      WEB_PUSH_SUBJECT: "${CHARGELINK_WEB_PUSH_SUBJECT:-}"
     command: [python, -m, app.worker]
     depends_on:
       migrate:

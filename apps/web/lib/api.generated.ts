@@ -1105,6 +1105,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/station-photos/{photo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Station Photo */
+        get: operations["station_photo_api_v1_station_photos__photo_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/push/configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Configuration */
+        get: operations["configuration_api_v1_notifications_push_configuration_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/push/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Subscription Status */
+        post: operations["subscription_status_api_v1_notifications_push_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/push/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Register Subscription */
+        put: operations["register_subscription_api_v1_notifications_push_subscription_put"];
+        post?: never;
+        /** Unregister Subscription */
+        delete: operations["unregister_subscription_api_v1_notifications_push_subscription_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/verification": {
         parameters: {
             query?: never;
@@ -1588,6 +1657,25 @@ export interface components {
              */
             remark: string;
         };
+        /** ComplaintEventRecord */
+        ComplaintEventRecord: {
+            /**
+             * Complaint Id
+             * Format: uuid
+             */
+            complaint_id: string;
+            /** Action */
+            action: string;
+            /** Remark */
+            remark: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Role */
+            role: string;
+        };
         /** ComplaintInput */
         ComplaintInput: {
             /**
@@ -1598,6 +1686,66 @@ export interface components {
             /** Description */
             description: string;
             photo?: components["schemas"]["SampleProof"] | null;
+        };
+        /** ComplaintRecord */
+        ComplaintRecord: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Booking Id
+             * Format: uuid
+             */
+            booking_id: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "charger_fault" | "operator_unavailable" | "other";
+            /** Description */
+            description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "raised" | "under_review" | "rejected" | "resolved" | "withdrawn";
+            /**
+             * Assigned To
+             * @enum {string}
+             */
+            assigned_to: "operator" | "admin";
+            /** Appeal Until */
+            appeal_until: string | null;
+            /** Filename */
+            filename: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Driver Id
+             * Format: uuid
+             */
+            driver_id: string;
+            /** Station Name */
+            station_name: string;
+            /**
+             * Station Id
+             * Format: uuid
+             */
+            station_id: string;
+            /**
+             * Operator Id
+             * Format: uuid
+             */
+            operator_id: string;
+            /** Driver First Name */
+            driver_first_name: string;
+            /** Events */
+            events: components["schemas"]["ComplaintEventRecord"][];
         };
         /** DemoOperatorSignup */
         DemoOperatorSignup: {
@@ -1705,6 +1853,13 @@ export interface components {
             /** Filename */
             filename: string;
         };
+        /** DraftGalleryPhoto */
+        DraftGalleryPhoto: {
+            /** Slot */
+            slot: number;
+            /** Filename */
+            filename: string;
+        };
         /** DraftInput */
         DraftInput: {
             /** Version */
@@ -1727,6 +1882,10 @@ export interface components {
         };
         /** DraftStation */
         DraftStation: {
+            /** Photos */
+            photos?: components["schemas"]["GalleryUpload"][];
+            /** Remove Photo Slots */
+            remove_photo_slots?: number[];
             /**
              * Name
              * @default
@@ -1802,6 +1961,8 @@ export interface components {
             facilities?: string[];
             /** Documents */
             documents: components["schemas"]["DraftFileSummary"][];
+            /** Photos */
+            photos?: components["schemas"]["DraftGalleryPhoto"][];
         };
         /** DraftSummary */
         DraftSummary: {
@@ -1976,6 +2137,27 @@ export interface components {
              */
             created_at: string;
         };
+        /** GalleryPhoto */
+        GalleryPhoto: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Slot */
+            slot: number;
+            /** Filename */
+            filename: string;
+        };
+        /** GalleryUpload */
+        GalleryUpload: {
+            /** Filename */
+            filename: string;
+            /** Base64 */
+            base64: string;
+            /** Slot */
+            slot: number;
+        };
         /** Governance */
         Governance: {
             /**
@@ -2069,6 +2251,8 @@ export interface components {
             operator_documents: components["schemas"]["EvidenceFile"][];
             /** Required Documents */
             required_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
+            /** Photos */
+            photos?: components["schemas"]["GalleryPhoto"][];
         };
         /** OperatingHours */
         OperatingHours: {
@@ -2417,6 +2601,10 @@ export interface components {
             refund_amount_paise: number | null;
             /** Cancellation Reason */
             cancellation_reason: string | null;
+            /** Cancelled At */
+            cancelled_at?: string | null;
+            /** Cancelled By Role */
+            cancelled_by_role?: string | null;
         };
         /** PlatformSettings */
         PlatformSettings: {
@@ -2466,6 +2654,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Published Revision Id
+             * Format: uuid
+             */
+            published_revision_id: string;
             /** Name */
             name: string;
             /** Station Type */
@@ -2489,6 +2682,36 @@ export interface components {
              * @default 0
              */
             review_count: number;
+            /** Photo Ids */
+            photo_ids?: string[];
+        };
+        /** PushConfiguration */
+        PushConfiguration: {
+            /** Public Key */
+            public_key: string | null;
+        };
+        /** PushEndpoint */
+        PushEndpoint: {
+            /** Endpoint */
+            endpoint: string;
+        };
+        /** PushKeys */
+        PushKeys: {
+            /** P256Dh */
+            p256dh: string;
+            /** Auth */
+            auth: string;
+        };
+        /** PushStatus */
+        PushStatus: {
+            /** Subscribed */
+            subscribed: boolean;
+        };
+        /** PushSubscriptionInput */
+        PushSubscriptionInput: {
+            /** Endpoint */
+            endpoint: string;
+            keys: components["schemas"]["PushKeys"];
         };
         /** ReviewDecisionInput */
         ReviewDecisionInput: {
@@ -2542,6 +2765,8 @@ export interface components {
             required_documents?: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
             /** Checks */
             checks?: components["schemas"]["EvidenceCheck"][];
+            /** Photos */
+            photos?: components["schemas"]["GalleryPhoto"][];
         };
         /** SampleProof */
         SampleProof: {
@@ -2597,6 +2822,10 @@ export interface components {
         };
         /** StationInput */
         StationInput: {
+            /** Photos */
+            photos?: components["schemas"]["GalleryUpload"][];
+            /** Remove Photo Slots */
+            remove_photo_slots?: number[];
             /** Name */
             name: string;
             /**
@@ -2693,6 +2922,8 @@ export interface components {
             facilities: string[];
             /** Approval Reason */
             approval_reason?: string | null;
+            /** Photos */
+            photos?: components["schemas"]["GalleryPhoto"][];
             /** Chargers */
             chargers: components["schemas"]["ChargerSummary"][];
         };
@@ -4030,6 +4261,14 @@ export interface operations {
             query?: {
                 booking_id?: string | null;
                 station_id?: string | null;
+                status?: ("raised" | "under_review" | "rejected" | "resolved" | "withdrawn") | null;
+                category?: ("charger_fault" | "operator_unavailable" | "other") | null;
+                assigned_to?: ("operator" | "admin") | null;
+                from_date?: string | null;
+                to_date?: string | null;
+                q?: string;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -4043,9 +4282,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["ComplaintRecord"][];
                 };
             };
             /** @description Validation Error */
@@ -4310,6 +4547,7 @@ export interface operations {
                 state?: ("held" | "released" | "refunded") | null;
                 limit?: number;
                 offset?: number;
+                cancellation?: ("any" | "operator" | "admin") | null;
             };
             header?: never;
             path?: never;
@@ -4343,6 +4581,7 @@ export interface operations {
                 state?: ("held" | "released" | "refunded") | null;
                 limit?: number;
                 offset?: number;
+                cancellation?: ("any" | "operator" | "admin") | null;
             };
             header?: never;
             path?: never;
@@ -5220,6 +5459,150 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AddressMatch"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    station_photo_api_v1_station_photos__photo_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configuration_api_v1_notifications_push_configuration_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushConfiguration"];
+                };
+            };
+        };
+    };
+    subscription_status_api_v1_notifications_push_status_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushEndpoint"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_subscription_api_v1_notifications_push_subscription_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscriptionInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unregister_subscription_api_v1_notifications_push_subscription_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushEndpoint"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -420,7 +420,7 @@ def account_details(account_id: UUID, admin: Admin, db: Db,
         """, (account_id,)).fetchall()
         stations = {station["id"]: station for station in account["stations"]}
         for station in stations.values():
-            station.update(chargers=[], evidence=[])
+            station.update(chargers=[], evidence=[], gallery_history=[])
         for row in db.execute("""
             SELECT c.id, c.station_id, c.availability_status, c.archived_at,
                    latest.connector_type, latest.charger_type, latest.power_kw, latest.approval_status
@@ -432,6 +432,14 @@ def account_details(account_id: UUID, admin: Admin, db: Db,
             WHERE s.operator_id = %s AND s.id = ANY(%s) ORDER BY c.created_at, c.id
         """, (account_id, list(stations))):
             stations[row["station_id"]]["chargers"].append(row)
+        for row in db.execute("""
+            SELECT r.station_id, r.id AS revision_id, r.approval_status, r.is_published, r.created_at,
+                   coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'slot', p.slot, 'filename', p.filename) ORDER BY p.slot)
+                       FILTER (WHERE p.id IS NOT NULL), '[]'::jsonb) AS photos
+            FROM station_revisions r LEFT JOIN station_gallery_photos p ON p.station_revision_id = r.id
+            WHERE r.station_id = ANY(%s) GROUP BY r.id ORDER BY r.created_at DESC, r.id DESC
+        """, (list(stations),)):
+            stations[row["station_id"]]["gallery_history"].append(row)
         for row in db.execute("""
             SELECT p.id, s.id AS station_id, p.filename, p.document_type, p.created_at,
                    CASE WHEN sr.id IS NOT NULL THEN 'station' ELSE 'charger' END AS target,

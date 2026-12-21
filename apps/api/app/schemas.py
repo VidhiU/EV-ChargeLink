@@ -85,6 +85,15 @@ class ChargerSummary(BaseModel):
     schedule: list[OperatingHours] = Field(default_factory=list)
 
 
+PhotoSlot = Annotated[int, Field(ge=1, le=4)]
+
+
+class GalleryPhoto(BaseModel):
+    id: UUID
+    slot: PhotoSlot
+    filename: str
+
+
 class StationSummary(BaseModel):
     id: UUID
     name: str
@@ -97,6 +106,7 @@ class StationSummary(BaseModel):
     longitude: Decimal
     facilities: list[str]
     approval_reason: str | None = None
+    photos: list[GalleryPhoto] = Field(default_factory=list)
     chargers: list[ChargerSummary]
 
 

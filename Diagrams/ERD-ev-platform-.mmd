@@ -60,6 +60,22 @@ erDiagram
         datetime discarded_at
     }
 
+    STATION_REVISION {
+        UUID id PK
+        UUID station_id FK
+        string approval_status
+        boolean is_published
+        datetime created_at
+    }
+
+    STATION_GALLERY_PHOTO {
+        UUID id PK
+        UUID station_revision_id FK
+        int slot
+        string filename
+        bytes content
+    }
+
     STATION_FACILITY {
         UUID station_id FK
         UUID facility_id PK
@@ -207,6 +223,32 @@ erDiagram
         datetime sent_at
     }
 
+    AUTH_SESSION {
+        string token_hash PK
+        UUID account_id
+        datetime expires_at
+    }
+
+    PUSH_SUBSCRIPTION {
+        UUID id PK
+        string session_hash FK
+        string endpoint
+        string p256dh
+        string auth_secret
+        string vapid_public_key
+        datetime updated_at
+    }
+
+    PUSH_DELIVERY {
+        UUID notification_id PK, FK
+        UUID subscription_id PK, FK
+        string status
+        int attempts
+        datetime available_at
+        int last_http_status
+        datetime sent_at
+    }
+
     WALLET_ENTRY {
         UUID wallet_entry_id PK
         UUID operator_id FK
@@ -328,6 +370,8 @@ erDiagram
     OPERATOR ||--o{ CHANGE_APPROVAL : submits
 
     STATION ||--|{ CHARGER : contains
+    STATION ||--o{ STATION_REVISION : has_versions
+    STATION_REVISION ||--o{ STATION_GALLERY_PHOTO : includes
     STATION ||--o{ PHOTO_ATTACHMENT : has
     STATION ||--o{ STATION_FACILITY : offers
     STATION ||--o{ REVIEW : receives
@@ -362,4 +406,7 @@ erDiagram
 
     ADMIN ||--o{ NOTIFICATION : receives
     OPERATOR ||--o{ NOTIFICATION : receives
+    AUTH_SESSION ||--o| PUSH_SUBSCRIPTION : registers
+    PUSH_SUBSCRIPTION ||--o{ PUSH_DELIVERY : receives
+    NOTIFICATION ||--o{ PUSH_DELIVERY : queues
     ADMIN ||--o{ AUDIT_LOG : actions

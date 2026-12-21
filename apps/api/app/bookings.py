@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 from psycopg.types.json import Jsonb
 
 from app.auth import Driver, Operator, require_development
@@ -33,6 +33,7 @@ class PublicCharger(BaseModel):
 
 class PublicStation(BaseModel):
     id: UUID
+    published_revision_id: UUID
     name: str
     station_type: str
     location: str
@@ -43,6 +44,7 @@ class PublicStation(BaseModel):
     chargers: list[PublicCharger]
     rating: float | None = None
     review_count: int = 0
+    photo_ids: list[UUID] = Field(default_factory=list)
 
 
 class SlotView(BaseModel):
@@ -162,11 +164,12 @@ def vehicle_for(db: Connection, driver_id: UUID, vehicle_id: UUID | None = None)
 
 
 PUBLIC_CATALOG = """
-    SELECT s.id AS station_id, sr.name, sr.station_type, sr.address, sr.public_area, sr.latitude, sr.longitude,
+    SELECT s.id AS station_id, sr.id AS published_revision_id, sr.name, sr.station_type, sr.address, sr.public_area, sr.latitude, sr.longitude,
            round(sr.latitude, CASE WHEN sr.station_type = 'private' THEN 2 ELSE 6 END) AS public_latitude,
            round(sr.longitude, CASE WHEN sr.station_type = 'private' THEN 2 ELSE 6 END) AS public_longitude,
            sr.facilities, c.id AS charger_id, cr.charger_type, cr.connector_type, cr.power_kw, cr.price_per_hour_paise,
-           rv.rating, rv.review_count
+           rv.rating, rv.review_count,
+           ARRAY(SELECT p.id FROM station_gallery_photos p WHERE p.station_revision_id = sr.id ORDER BY p.slot) AS photo_ids
     FROM stations s JOIN station_revisions sr ON sr.station_id = s.id AND sr.is_published
     JOIN chargers c ON c.station_id = s.id JOIN charger_revisions cr ON cr.charger_id = c.id AND cr.is_published
     LEFT JOIN LATERAL (
@@ -189,9 +192,11 @@ def catalog_result(rows) -> list[PublicStation]:
         station_id = row["station_id"]
         if station_id not in stations:
             stations[station_id] = PublicStation(
-                id=station_id, name=row["name"], station_type=row["station_type"], location=public_location(row),
+                id=station_id, published_revision_id=row["published_revision_id"], name=row["name"],
+                station_type=row["station_type"], location=public_location(row),
                 latitude=row["public_latitude"], longitude=row["public_longitude"], distance_km=row.get("distance_km"),
                 facilities=row["facilities"], chargers=[], rating=row["rating"], review_count=row["review_count"],
+                photo_ids=row["photo_ids"],
             )
         stations[station_id].chargers.append(PublicCharger(
             id=row["charger_id"], charger_type=row["charger_type"], connector_type=row["connector_type"],

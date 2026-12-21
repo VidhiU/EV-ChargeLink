@@ -41,7 +41,8 @@ export default async function NewStation({ searchParams }: { searchParams: Promi
             <ChargerBatchFields offerProof={demo} drafts={draft?.chargers} />
           </section>
           <div className="form-submit">
-            {demo && <p className="muted">Use synthetic files up to 2 MB each and 8 MB total. Add your <Link href="/operator/documents">operator documents</Link> before submitting if you want automatic demo verification.</p>}
+            <p className="muted">Use files up to 2 MB each and 8 MB total, including gallery photos.
+              {demo && <> Add your <Link href="/operator/documents">operator documents</Link> for automatic demo evidence verification.</>}</p>
             <div className="inline-form">
               <button className="green-button" type="submit" name="intent" value="submit">Submit for review →</button>
               <button className="outline-button" type="submit" name="intent" value="draft" formNoValidate>Save draft</button>

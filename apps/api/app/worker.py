@@ -6,6 +6,7 @@ import psycopg
 from app.bookings import expire_holds
 from app.database import connect
 from app.operations import booking_reminders, complete_bookings
+from app.push import run_push_delivery
 from app.verification import run_verification
 
 logging.basicConfig(level=logging.INFO)
@@ -23,6 +24,8 @@ if __name__ == "__main__":
                 booking_reminders(db)
             with connect() as db:
                 run_verification(db)
+            with connect() as db:
+                run_push_delivery(db)
         except psycopg.Error:
             logger.exception("Could not expire holds. Retrying shortly.")
         sleep(10)
