@@ -48,6 +48,8 @@ Use psycopg 3 with bound values such as `db.execute("SELECT id FROM stations WHE
 | `0011_web_push_notifications.sql` | Adds browser subscriptions tied to authenticated sessions and a transactional delivery queue for new notification events. |
 | `0012_station_gallery.sql` | Stores up to four normalized gallery photos per station revision, with a unique slot and immutable historical photo IDs. |
 | `0013_history_lookup_indexes.sql` | Adds indexes for chronological complaint paging and booking cancellation audit lookups. |
+| `0014_charger_batch_drafts.sql` | Stores station-scoped charger addition drafts. Submitted drafts retain the created charger IDs so retries return the same batch. |
+| `0015_station_revision_drafts.sql` | Stores private station change drafts with the base station revision and the submitted revision ID for retries. |
 
 Create the next numbered migration for new schema work. Preserve active bookings and apply status changes to historical references through snapshots or archives. Run the migration and regenerate the TypeScript schema before testing dependent pages:
 
@@ -103,11 +105,12 @@ docker compose up -d --build --wait
 - `ChargerBatchFields` in the web app provides distinct form and schedule field names for each charger. Each sample must be at most 2 MB and all attachments in one form must total no more than 8 MB. Add further chargers in another submission if needed. The operator's Verification evidence tab displays reasons returned by the verifier.
 - Run the isolated API regression with `docker compose exec -T api python - < apps/api/tests/test_charger_batch.py`. The script creates a temporary database, checks atomic failure, separate publication, role and ownership restrictions, policy changes and the first-station rule, and removes its own database.
 
-## Station setup drafts and verification explanations
+## Listing drafts and verification explanations
 
 - Operators use **Save draft** on the new station form to save incomplete station fields and one to ten initial charger rows, with individual operating intervals and uploaded samples. Drafts appear in My Stations and under its Drafts filter. The resume view restores editable values and displays retained sample filenames, with options to replace or remove them. Files remain private in PostgreSQL, and the API returns filename and document-type metadata rather than base64 content.
 - `apps/api/app/drafts.py` exposes owner-scoped create, list, read, update, submit and discard routes under `/api/v1/operator/station-drafts`. Draft content uses bounded JSONB so required listing fields can remain empty until submission. Draft versions detect edits from another tab. New uploads and saved samples must satisfy the per-file and 8 MB combined limits.
 - Submitting a valid draft calls the same `create_station_records` function as a direct station submission. The listing revisions, verification runs, proof records, notification and submitted-draft reference commit together. Retrying a successfully submitted draft returns the original station ID. Discarded and submitted drafts have their stored form contents cleared. A draft creates no station or charger catalog record until submission, so admins and drivers cannot access incomplete setups.
+- Existing stations expose private revision drafts under `/api/v1/operator/stations/{station_id}/revision-drafts`. They retain planned gallery removals and show the gallery from their base revision. Submission uses the direct station review path and checks the base revision under the station lock. Operators can still open or discard stale drafts. A submitted draft keeps the resulting revision ID so retries return the same revision.
 - Admins set `operator_explanation_detail` to `summary` or `detailed` in Verification oversight. `capture_verifications` stores that policy with the submission. The operator evidence response in `listings.py` uses `operator_verification_findings` to return concise reason categories in summary mode. Full findings, scores and checks remain available to admins and in the audit data. Existing verification snapshots without the new setting retain their earlier detailed explanation behavior.
 - The isolated charger-batch regression also checks private draft ownership, version conflicts, retained attachments, atomic and idempotent publication, discard behavior and captured explanation settings.
 

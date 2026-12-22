@@ -47,7 +47,11 @@ Operators can add charger batches to an existing station from its details page. 
 
 Use **Save draft** on the new station form to pause unfinished station and charger setup, including optional synthetic samples. Resume or discard drafts from **My Stations**. The draft enters verification only after **Submit for review**. Admins can select short or detailed operator verification explanations under **More → Verification**.
 
-Use **Driver gallery photos** during station setup or when submitting station changes. Pick up to four still JPEG, PNG or WebP images. The form accepts files up to 2 MB each and 8 MB in total including private proof samples. Gallery files can also be saved in an initial setup draft. The admin previews proposed images in **Review Queue** and approves the station revision. Drivers then see the approved cover in discovery and can switch between photos on the station page. The original published gallery stays visible during review. Use synthetic gallery images in development.
+On an existing station, open **Add chargers** and select **Save charger draft** to save an incomplete batch and its samples. Resume or discard it under **Saved charger drafts** on that station. Select **Submit chargers for review** when the batch is ready.
+
+Open **Submit station changes** and select **Save station change draft** to save edits to an existing station, including verification samples, replacement gallery photos and planned photo removals. Resume or discard the draft from the station dashboard. **Submit station for review** sends those changes through the usual review process.
+
+Use **Driver gallery photos** during station setup or when submitting station changes. Pick up to four still JPEG, PNG or WebP images. The form accepts files up to 2 MB each and 8 MB in total including private proof samples. The admin previews proposed images in **Review Queue** and approves the station revision. Drivers then see the approved cover in discovery and can switch between photos on the station page. The original published gallery stays visible during review. Use synthetic gallery images in development.
 
 The driver map shows a station's average rating and a heart for saving or removing a favorite. Switching the selected vehicle immediately updates the compatible charger results. The station booking page also shows rated power guidance when the vehicle's charging limit is known.
 

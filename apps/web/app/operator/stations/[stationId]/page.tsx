@@ -10,9 +10,9 @@ import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { operatorTool } from "@/app/operations-actions";
-import { StationFields } from "../../listing-fields";
 import { ChargerFields } from "../../charger-fields";
-import { ChargerBatchFields } from "../../charger-batch-fields";
+import { ChargerAdditions } from "../../charger-additions";
+import { StationRevisions } from "../../station-revisions";
 import { ReviewList } from "../../review-list";
 import { EvidenceDocuments } from "@/app/evidence-ui";
 import { GalleryPreviews } from "@/app/gallery-photos";
@@ -69,7 +69,8 @@ export default async function OperatorStationDetails({ params, searchParams }: {
       </li>)}</ul>
     </section>;
   } else {
-    content = <StationAvailability station={station} day={searchValue(search.day)} token={token} />;
+    content = <StationAvailability station={station} day={searchValue(search.day)} chargerDraftId={searchValue(search.charger_draft)}
+      stationDraftId={searchValue(search.station_draft)} token={token} />;
   }
 
   return <>
@@ -94,7 +95,9 @@ export default async function OperatorStationDetails({ params, searchParams }: {
   </>;
 }
 
-async function StationAvailability({ station, day, token }: { station: Station; day?: string; token: string }) {
+async function StationAvailability({ station, day, chargerDraftId, stationDraftId, token }: {
+  station: Station; day?: string; chargerDraftId?: string; stationDraftId?: string; token: string;
+}) {
   const today = istDay();
   const date = day || today;
   let availability: Record<string, Schema["OperatorSlotView"][]> = {};
@@ -115,13 +118,7 @@ async function StationAvailability({ station, day, token }: { station: Station; 
         <button className="outline-button">{station.availability_status === "active" ? "Pause station" : "Resume station"}</button>
       </WorkflowForm>}
       {station.approval_status === "rejected" && <p className="surface roomy form-error">{station.approval_reason}</p>}
-      {!awaiting.has(station.approval_status) && <details className="surface roomy edit-panel">
-        <summary>{station.approval_status === "rejected" ? "Revise and resubmit station" : "Submit station changes"}</summary>
-        <WorkflowForm action={submitListingChange}>{target}<input type="hidden" name="kind" value="station" />
-          <StationFields station={station} offerProof={demo} />
-          <button className="green-button" type="submit">Submit station for review</button>
-        </WorkflowForm>
-      </details>}
+      <StationRevisions station={station} draftId={stationDraftId} token={token} offerProof={demo} awaitingReview={awaiting.has(station.approval_status)} />
       <section className="surface roomy">
         <div className="flow-heading"><h2>Availability timeline</h2>
           <form className="inline-form"><label htmlFor="timeline-day">Date (IST)</label><input id="timeline-day" className="field" type="date" name="day" defaultValue={date} required />
@@ -160,13 +157,7 @@ async function StationAvailability({ station, day, token }: { station: Station; 
           </li>)}
         </ul>
       </section>
-      <details className="surface roomy edit-panel"><summary>Add chargers</summary>
-        <WorkflowForm action={submitListingChange}>{target}<input type="hidden" name="kind" value="charger" />
-          <ChargerBatchFields offerProof={demo} />
-          {demo && <p className="muted">Use synthetic files up to 2 MB each and 8 MB total.</p>}
-          <button className="green-button" type="submit">Submit chargers for review</button>
-        </WorkflowForm>
-      </details>
+      <ChargerAdditions stationId={station.id} draftId={chargerDraftId} token={token} offerProof={demo} />
     </div>
   );
 }

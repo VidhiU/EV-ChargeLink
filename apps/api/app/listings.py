@@ -272,10 +272,15 @@ def next_submission_state(db: Connection, target: TARGET, parent_id: UUID) -> st
     return "resubmitted" if last and last["approval_status"] == "rejected" else "submitted"
 
 
-def insert_station_revision(db: Connection, station_id: UUID, payload: StationInput, state: str) -> UUID:
+def latest_station_revision_id(db: Connection, station_id: UUID) -> UUID | None:
     previous = db.execute("""
         SELECT id FROM station_revisions WHERE station_id = %s ORDER BY created_at DESC, id DESC LIMIT 1
     """, (station_id,)).fetchone()
+    return previous["id"] if previous else None
+
+
+def insert_station_revision(db: Connection, station_id: UUID, payload: StationInput, state: str) -> UUID:
+    previous = latest_station_revision_id(db, station_id)
     revision = uuid4()
     db.execute("""
         INSERT INTO station_revisions (id, station_id, name, station_type, address, public_area,
@@ -284,7 +289,7 @@ def insert_station_revision(db: Connection, station_id: UUID, payload: StationIn
     """, (revision, station_id, payload.name, payload.station_type, payload.address, payload.public_area,
           payload.latitude, payload.longitude, Jsonb(payload.facilities), state))
     save_proofs(db, payload.proof, payload.documents, "station", revision)
-    save_gallery(db, revision, previous["id"] if previous else None, payload)
+    save_gallery(db, revision, previous, payload)
     return revision
 
 
@@ -330,12 +335,20 @@ def create_station(payload: SetupInput, operator: Operator, db: Db) -> Submissio
     return SubmissionResult(id=station)
 
 
+def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID, payload: StationInput, *,
+                            base_revision_id: UUID | None = None) -> UUID:
+    owned_station(db, operator_id, station_id, lock=True)
+    if base_revision_id is not None and latest_station_revision_id(db, station_id) != base_revision_id:
+        raise HTTPException(409, "The station has a newer revision. Start a new draft from the current station before submitting.")
+    revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
+    capture_verifications(db, operator_id, [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
+    notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
+    return revision
+
+
 @router.post("/operator/stations/{station_id}/revisions", status_code=201)
 def revise_station(station_id: UUID, payload: StationInput, operator: Operator, db: Db) -> SubmissionResult:
-    owned_station(db, operator["id"], station_id, lock=True)
-    revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
-    capture_verifications(db, operator["id"], [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
-    notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
+    submit_station_revision(db, operator["id"], station_id, payload)
     db.commit()
     return SubmissionResult(id=station_id)
 
@@ -346,18 +359,21 @@ def submit_new_chargers(db: Connection, operator_id: UUID, station_id: UUID, cha
     capture_verifications(db, operator_id, [("charger", revision) for _, revision in created])
     message = "A new charger needs review." if len(created) == 1 else f"{len(created)} new chargers need review."
     notify_admins(db, f"listing:new:{created[0][0]}", message, "/admin/reviews")
-    db.commit()
     return [charger_id for charger_id, _ in created]
 
 
 @router.post("/operator/stations/{station_id}/chargers", status_code=201)
 def add_charger(station_id: UUID, payload: ChargerInput, operator: Operator, db: Db) -> SubmissionResult:
-    return SubmissionResult(id=submit_new_chargers(db, operator["id"], station_id, [payload])[0])
+    ids = submit_new_chargers(db, operator["id"], station_id, [payload])
+    db.commit()
+    return SubmissionResult(id=ids[0])
 
 
 @router.post("/operator/stations/{station_id}/chargers/batch", status_code=201)
 def add_charger_batch(station_id: UUID, payload: ChargerBatchInput, operator: Operator, db: Db) -> ChargerBatchResult:
-    return ChargerBatchResult(ids=submit_new_chargers(db, operator["id"], station_id, payload.chargers))
+    ids = submit_new_chargers(db, operator["id"], station_id, payload.chargers)
+    db.commit()
+    return ChargerBatchResult(ids=ids)
 
 
 @router.post("/operator/stations/{station_id}/chargers/{charger_id}/revisions", status_code=201)

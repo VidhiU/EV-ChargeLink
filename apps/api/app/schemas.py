@@ -96,6 +96,7 @@ class GalleryPhoto(BaseModel):
 
 class StationSummary(BaseModel):
     id: UUID
+    revision_id: UUID
     name: str
     address: str
     approval_status: str
