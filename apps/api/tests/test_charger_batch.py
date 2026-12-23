@@ -8,12 +8,14 @@ import sys
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import psycopg
 from PIL import Image
@@ -110,6 +112,8 @@ class ChargerBatchTests(unittest.TestCase):
                             self.check_draft_workflow()
                             self.check_charger_draft_workflow()
                             self.check_station_revision_draft_workflow()
+                            self.check_charger_revision_draft_workflow()
+                            self.check_audit_history()
                         finally:
                             server.terminate()
                             server.wait(timeout=15)
@@ -505,6 +509,159 @@ class ChargerBatchTests(unittest.TestCase):
         verify_pending()
         self.call(f"/admin/reviews/station/{revision_id}", admin, {"action": "approve"}, expected=204)
         self.assertEqual(self.call(public_path, driver)["photo_ids"], [evidence["photos"][0]["id"]])
+
+    def check_charger_revision_draft_workflow(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("operator", "driver", "admin")}
+        operator, driver, admin = (tokens[role] for role in ("operator", "driver", "admin"))
+        other = self.call("/auth/operator/signup", payload={"display_name": "Other Charger Editor", "company": "Other",
+                                                           "operator_type": "authorized", "email": "other-charger-editor@example.test",
+                                                           "password": "sample-operator-password"}, expected=201)["token"]
+        rules = self.call("/admin/verification/settings", admin)
+        self.call("/admin/verification/settings", admin, {**rules, "auto_decisions": False}, method="PUT")
+        station_id, charger_id = str(demo_id("station")), str(demo_id("charger"))
+        station_path = f"/operator/stations/{station_id}"
+        charger_path = f"{station_path}/chargers/{charger_id}"
+        base = charger_path + "/revision-drafts"
+        listing_path = station_path + "/charger-revision-drafts"
+        public_path = f"/driver/stations/{station_id}"
+        day = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
+        slots_path = f"/driver/chargers/{charger_id}/slots?day={day}"
+
+        def public_charger():
+            return next(item for item in self.call(public_path, driver)["chargers"] if item["id"] == charger_id)
+
+        public_before = public_charger()
+        slots_before = self.call(slots_path, driver)
+        station = next(item for item in self.call("/operator/stations", operator) if item["id"] == station_id)
+        current = next(item for item in station["chargers"] if item["id"] == charger_id)
+        other_charger = next(item for item in station["chargers"] if item["id"] != charger_id)
+        base_revision = current["revision_id"]
+        queue_before = self.call("/admin/reviews", admin)
+        evidence_before = self.call(station_path + "/evidence", operator)
+
+        unfinished = {"base_revision_id": base_revision, "charger": {"power_kw": "42.5", "documents": [
+            proof("charger_datasheet", "charger-revision-datasheet"), proof("charger_photo", "charger-revision-photo"),
+        ]}}
+        draft = self.call(base, operator, unfinished, expected=201)
+        path = f"{base}/{draft['id']}"
+        self.assertEqual(draft["charger_id"], charger_id)
+        self.assertEqual(draft["version"], 1)
+        self.assertNotIn("base64", draft["charger"]["documents"][0])
+        self.assertEqual([item["id"] for item in self.call(listing_path, operator)], [draft["id"]])
+        for token in (driver, admin):
+            self.call(listing_path, token, expected=403)
+        self.call(listing_path, other, expected=404)
+        self.call(path, other, expected=404)
+        self.call(f"{station_path}/chargers/{other_charger['id']}/revision-drafts/{draft['id']}", operator, expected=404)
+        self.call(f"{station_path}/chargers/{other_charger['id']}/revision-drafts", operator, unfinished, expected=409)
+        self.call(path + "/submit", operator, {**unfinished, "version": 1}, expected=422)
+
+        schedule = [{"weekday": day.weekday(), "opens_at": "10:00", "closes_at": "12:00"}]
+        fields = {"power_kw": "42.5", "price": "675.25", "schedule": schedule}
+        update = {"base_revision_id": base_revision, "version": 1,
+                  "charger": {**fields, "remove_documents": ["charger_photo"]}}
+        saved = self.call(path, operator, update, method="PUT")
+        self.assertEqual(saved["version"], 2)
+        self.assertEqual(saved["charger"]["schedule"], schedule)
+        self.assertEqual(saved["charger"]["documents"], [{"document_type": "charger_datasheet", "filename": "charger_datasheet.txt"}])
+        self.call(path, operator, update, method="PUT", expected=409)
+        self.call(path + "?version=1", operator, method="DELETE", expected=409)
+        self.assertEqual(self.call("/admin/reviews", admin), queue_before)
+        self.assertEqual(self.call(station_path + "/evidence", operator), evidence_before)
+        self.assertEqual(public_charger(), public_before)
+        self.assertEqual(self.call(slots_path, driver), slots_before)
+
+        stale = self.call(base, operator, {"base_revision_id": base_revision, "charger": fields}, expected=201)
+        stale_path = f"{base}/{stale['id']}"
+        submission = {**update, "version": 2, "charger": fields}
+        self.call(path + "/submit", other, submission, expected=404)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda _: self.call(path + "/submit", operator, submission, expected=201), range(2)))
+        self.assertEqual(results[0], results[1])
+        revision = results[0]["id"]
+        self.call(path, operator, expected=404)
+        self.assertEqual(public_charger(), public_before)
+        self.assertEqual(self.call(slots_path, driver), slots_before)
+        self.call(stale_path + "/submit", operator, update, expected=409)
+        self.call(stale_path + "?version=1", other, method="DELETE", expected=404)
+        self.call(stale_path + "?version=1", operator, method="DELETE", expected=204)
+        self.assertEqual(self.call(listing_path, operator), [])
+
+        self.verify(1)
+        entry = next(item for item in self.call("/admin/reviews", admin) if item["id"] == revision)
+        self.assertEqual([doc["document_type"] for doc in entry["documents"]], ["charger_datasheet"])
+        self.call(f"/admin/reviews/charger/{revision}", admin, {"action": "approve"}, expected=204)
+        self.assertEqual(public_charger()["price_per_hour_paise"], 67525)
+        self.assertEqual([slot["starts_at"][11:16] for slot in self.call(slots_path, driver)], ["10:00", "11:00"])
+        direct = self.call(charger_path + "/revisions", operator, charger("direct-charger-edit", 30, 45000, 0), expected=201)
+        self.assertEqual(direct["id"], charger_id)
+        self.assertEqual(public_charger()["price_per_hour_paise"], 67525)
+
+    def check_audit_history(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("operator", "driver", "admin")}
+        admin = tokens["admin"]
+        path = "/admin/audit/history"
+        self.call(path, expected=401)
+        for role in ("driver", "operator"):
+            self.call(path, tokens[role], expected=403)
+
+        def history(**filters):
+            return self.call(path + "?" + urlencode(filters), admin)
+
+        approvals = history(source="ai", q="listing approved")["entries"]
+        self.assertTrue(approvals)
+        approved = approvals[0]
+        events = history(source="ai", target_id=approved["target_id"])["entries"]
+        completed = next(row for row in events if row["action"] == "verification_finished")
+        self.assertEqual(completed["reason"], approved["reason"])
+        self.assertEqual(completed["data"]["outcome"], "pass")
+        self.assertEqual(completed["data"]["confidence"], 99)
+        self.assertEqual(completed["data"]["risk"], "low")
+        for field in ("model", "findings", "checks"):
+            self.assertTrue(completed["data"][field])
+
+        marker = f"Audit fixture {uuid4().hex}"
+        target, other_target = uuid4(), uuid4()
+        boundary = datetime(2025, 7, 2, 18, 29, 58, tzinfo=UTC)
+        ids = [uuid4() for _ in range(205)]
+        next_day, during_paging = uuid4(), uuid4()
+        insert_event = """
+            INSERT INTO audit_log (id, actor_id, actor_type, action, target_id, reason, created_at)
+            VALUES (%s, %s, 'user', 'audit_history_fixture', %s, %s, %s)
+        """
+        with connect() as db, db.cursor() as cursor:
+            cursor.executemany(insert_event, [(event, demo_id("admin"), target, marker, boundary) for event in ids])
+            cursor.execute(insert_event, (next_day, demo_id("admin"), target, marker, boundary + timedelta(seconds=2)))
+            cursor.execute(insert_event, (uuid4(), demo_id("driver"), target, marker, boundary))
+            cursor.execute(insert_event, (uuid4(), demo_id("admin"), other_target, marker, boundary))
+
+        filters = {"source": "admin", "q": marker.upper(), "target_id": str(target),
+                   "from_date": "2025-07-02", "to_date": "2025-07-02"}
+        page = history(**filters)
+        self.assertEqual(len(page["entries"]), 25)
+        self.assertEqual(page["entries"][0]["actor_name"], "ChargeLink Admin")
+        with connect() as db:
+            db.execute(insert_event, (during_paging, demo_id("admin"), target, marker, boundary + timedelta(seconds=1)))
+
+        seen = []
+        for _ in range(10):
+            seen.extend(row["id"] for row in page["entries"])
+            if page["older_cursor"] is None:
+                break
+            page = history(**filters, cursor=page["older_cursor"])
+        self.assertEqual(seen, [str(event) for event in sorted(ids, reverse=True)])
+        self.assertEqual(history(**filters)["entries"][0]["id"], str(during_paging))
+        july_three = {**filters, "from_date": "2025-07-03", "to_date": "2025-07-03"}
+        self.assertEqual([row["id"] for row in history(**july_three)["entries"]], [str(next_day)])
+        self.assertEqual(history(q=str(during_paging))["entries"][0]["id"], str(during_paging))
+        self.assertEqual(len(history(source="driver", q=marker, target_id=target)["entries"]), 1)
+        self.assertEqual(len(self.call("/admin/audit", admin)), 200)
+        self.call(path + "?from_date=2025-07-03&to_date=2025-07-02", admin, expected=422)
+        self.call(path + "?cursor=invalid", admin, expected=422)
 
 
 if __name__ == "__main__":

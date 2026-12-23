@@ -3,8 +3,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
+from app.audit_history import router as audit_history_router
 from app.auth import Admin, CurrentAccount, Driver, Operator, router as auth_router
 from app.bookings import router as bookings_router
+from app.charger_revision_drafts import router as charger_revision_drafts_router
 from app.database import Db
 from app.engagement import router as engagement_router
 from app.evidence import router as evidence_router
@@ -33,9 +35,11 @@ api.include_router(auth_router)
 api.include_router(listings_router)
 api.include_router(bookings_router)
 api.include_router(operations_router)
+api.include_router(audit_history_router)
 api.include_router(engagement_router)
 api.include_router(evidence_router)
 api.include_router(drafts_router)
+api.include_router(charger_revision_drafts_router)
 api.include_router(geocoding_router)
 api.include_router(gallery_router)
 api.include_router(push_router)
@@ -75,7 +79,7 @@ def operator_stations(operator: Operator, db: Db) -> list[StationSummary]:
     """, (operator["id"],)).fetchall()
     by_station = defaultdict(list)
     for row in db.execute("""
-        SELECT c.id, c.station_id, c.availability_status, r.charger_type, r.connector_type,
+        SELECT c.id, c.station_id, c.availability_status, r.id AS revision_id, r.charger_type, r.connector_type,
                r.power_kw, r.price_per_hour_paise, r.approval_status,
                (SELECT d.reason FROM approval_decisions d WHERE d.charger_revision_id = r.id
                 ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS approval_reason,

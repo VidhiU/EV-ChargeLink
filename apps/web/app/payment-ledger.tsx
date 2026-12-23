@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { api, ApiError } from "@/lib/api";
 import type { Schema } from "@/lib/contracts";
 import { istDate, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
-import { HistoryFilterActions, searchValue, type HistorySearch } from "./booking-history-filters";
+import { BookingDateFilters, HistoryFilterActions, searchValue, type HistorySearch } from "./booking-history-filters";
 import { Empty, Status } from "./operations-ui";
 
 const pageSize = 25;
@@ -15,19 +16,39 @@ export function ledgerFilters(search: HistorySearch) {
   const requestedOffset = Number(searchValue(search.offset) ?? 0);
   const offset = Number.isSafeInteger(requestedOffset) && requestedOffset >= 0 && requestedOffset <= 2_147_483_647
     ? requestedOffset : 0;
-  return { state, cancellation, offset, request: query({ state, cancellation, offset: String(offset), limit: String(pageSize + 1) }) };
+  return {
+    offset,
+    values: { state, cancellation, from_date: searchValue(search.from_date), to_date: searchValue(search.to_date) },
+  };
 }
 
-export function PaymentLedger({ records, filters, admin = false }: {
+export async function loadPaymentLedger(scope: "operator" | "admin", filters: ReturnType<typeof ledgerFilters>, token: string) {
+  const endpoint = scope === "admin" ? "/api/v1/admin/payments" : "/api/v1/operator/wallet/entries";
+  const request = query({ ...filters.values, offset: String(filters.offset), limit: String(pageSize + 1) });
+  try {
+    return { records: await api<Schema["PaymentRecord"][]>(`${endpoint}${request}`, {}, token) };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 422) throw error;
+    return { records: [], filterError: error.message };
+  }
+}
+
+export function PaymentLedger({ records, filters, filterError, admin = false }: {
   records: Schema["PaymentRecord"][];
   filters: ReturnType<typeof ledgerFilters>;
+  filterError?: string;
   admin?: boolean;
 }) {
   const path = admin ? "/admin/payments" : "/operator/wallet";
-  const { state, cancellation, offset } = filters;
+  const { values, offset } = filters;
+  const { state, cancellation } = values;
+  const exportUrl = `/api/payment-ledger/${admin ? "admin" : "operator"}${query(values)}`;
   const hasNext = records.length > pageSize;
   return <section className="stack-list">
-    <h2>{admin ? "Booking payments" : "Booking earnings"}</h2>
+    <div className="card-heading">
+      <h2>{admin ? "Booking payments" : "Booking earnings"}</h2>
+      {!filterError && <a className="outline-button" href={exportUrl}>Download CSV</a>}
+    </div>
     <form action={path} className="surface roomy history-filters" aria-label="Filter payment ledger">
       <div className="history-filter-fields">
         <label className="field-label">Escrow status
@@ -42,10 +63,12 @@ export function PaymentLedger({ records, filters, admin = false }: {
             <option value="operator">Cancelled by operator</option><option value="admin">Cancelled by admin</option>
           </select>
         </label>
+        <BookingDateFilters fromDate={values.from_date} toDate={values.to_date} />
       </div>
       <HistoryFilterActions resetHref={path} />
+      {filterError && <p className="form-error" role="alert">{filterError}</p>}
     </form>
-    {!records.length ? <Empty>No matching booking payments.</Empty> : <div className="surface table-scroll">
+    {!filterError && (!records.length ? <Empty>No matching booking payments.</Empty> : <div className="surface table-scroll">
       <table aria-label="Booking earnings and escrow"><thead><tr>
         <th>Booking</th>{admin && <th>Operator</th>}<th>Gross</th><th>Commission at booking</th><th>Operator share at booking</th><th>Escrow</th>
       </tr></thead><tbody>{records.slice(0, pageSize).map((record) => <tr key={record.id}>
@@ -62,10 +85,10 @@ export function PaymentLedger({ records, filters, admin = false }: {
               {record.cancelled_by_role && ` · ${titleCase(record.cancelled_by_role)}`}</small>}
           </div>}</td>
       </tr>)}</tbody></table>
-    </div>}
-    {(offset > 0 || hasNext) && <nav className="inline-form" aria-label="Ledger pages">
-      {offset > 0 && <Link className="outline-button" href={path + query({ state, cancellation, offset: String(Math.max(0, offset - pageSize)) })}>Previous page</Link>}
-      {hasNext && <Link className="outline-button" href={path + query({ state, cancellation, offset: String(offset + pageSize) })}>Next page</Link>}
+    </div>)}
+    {!filterError && (offset > 0 || hasNext) && <nav className="inline-form" aria-label="Ledger pages">
+      {offset > 0 && <Link className="outline-button" href={path + query({ ...values, offset: String(Math.max(0, offset - pageSize)) })}>Previous page</Link>}
+      {hasNext && <Link className="outline-button" href={path + query({ ...values, offset: String(offset + pageSize) })}>Next page</Link>}
     </nav>}
   </section>;
 }

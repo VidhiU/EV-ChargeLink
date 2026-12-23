@@ -1,13 +1,17 @@
+import csv
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from io import StringIO
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 from urllib.parse import quote
 
 from app.auth import Admin, CurrentAccount, Driver, Operator
-from app.bookings import driver_booking
+from app.bookings import IST, driver_booking
 from app.database import Connection, Db, Row
 from app.events import audit, notify, notify_admins
 from app.evidence import SampleProof, decode_proof
@@ -110,6 +114,16 @@ class AdminWithdrawalRecord(WithdrawalRecord):
 
 EscrowState = Literal["held", "released", "refunded"]
 CancellationFilter = Literal["any", "operator", "admin"]
+
+
+class PaymentLedgerFilters(BaseModel):
+    state: EscrowState | None = None
+    cancellation: CancellationFilter | None = None
+    from_date: date | None = None
+    to_date: date | None = None
+
+
+LedgerFilters = Annotated[PaymentLedgerFilters, Depends()]
 
 
 class PaymentRecord(BaseModel):
@@ -542,29 +556,103 @@ PAYMENT_RECORDS = """
 """
 
 
-def payment_records(db: Connection, operator_id: UUID | None, state: EscrowState | None,
-                    limit: int, offset: int, cancellation: CancellationFilter | None = None) -> list[PaymentRecord]:
-    return [PaymentRecord.model_validate(row) for row in db.execute("SELECT * FROM (" + PAYMENT_RECORDS + """
-        ) payments WHERE operator_id = coalesce(%s, operator_id) AND escrow_status = coalesce(%s, escrow_status)
-          AND (%s::text IS NULL OR (status = 'cancelled' AND (%s = 'any' OR cancelled_by_role = %s)))
-        ORDER BY confirmed_at DESC, id DESC LIMIT %s OFFSET %s
-    """, (operator_id, state, cancellation, cancellation, cancellation, limit, offset))]
+PAYMENT_LEDGER_QUERY = "SELECT * FROM (" + PAYMENT_RECORDS + """
+    ) payments
+    WHERE operator_id = coalesce(%(operator_id)s, operator_id) AND escrow_status = coalesce(%(state)s, escrow_status)
+      AND (%(cancellation)s::text IS NULL OR (status = 'cancelled' AND (%(cancellation)s = 'any' OR cancelled_by_role = %(cancellation)s)))
+      AND confirmed_at >= coalesce((%(from_date)s::date::timestamp AT TIME ZONE 'Asia/Kolkata'), '-infinity'::timestamptz)
+      AND confirmed_at < coalesce(((%(to_date)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'), 'infinity'::timestamptz)
+    ORDER BY confirmed_at DESC, id DESC LIMIT %(limit)s OFFSET %(offset)s
+"""
+
+
+def payment_ledger_params(operator_id: UUID | None, filters: PaymentLedgerFilters,
+                          limit: int | None = None, offset: int = 0) -> dict:
+    if filters.from_date and filters.to_date and filters.from_date > filters.to_date:
+        raise HTTPException(422, "The end date must be on or after the start date.")
+    return {**filters.model_dump(), "operator_id": operator_id, "limit": limit, "offset": offset}
+
+
+def payment_records(db: Connection, operator_id: UUID | None, filters: PaymentLedgerFilters, limit: int, offset: int) -> list[PaymentRecord]:
+    params = payment_ledger_params(operator_id, filters, limit, offset)
+    return [PaymentRecord.model_validate(row) for row in db.execute(PAYMENT_LEDGER_QUERY, params)]
 
 
 @router.get("/operator/wallet/entries")
-def wallet_entries(operator: Operator, db: Db, state: EscrowState | None = None,
+def wallet_entries(operator: Operator, db: Db, filters: LedgerFilters,
                    limit: Annotated[int, Query(ge=1, le=250)] = 25,
-                   offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
-                   cancellation: CancellationFilter | None = None) -> list[PaymentRecord]:
-    return payment_records(db, operator["id"], state, limit, offset, cancellation)
+                   offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0) -> list[PaymentRecord]:
+    return payment_records(db, operator["id"], filters, limit, offset)
 
 
 @router.get("/admin/payments")
-def payments(_: Admin, db: Db, state: EscrowState | None = None,
+def payments(_: Admin, db: Db, filters: LedgerFilters,
              limit: Annotated[int, Query(ge=1, le=250)] = 250,
-             offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
-             cancellation: CancellationFilter | None = None) -> list[PaymentRecord]:
-    return payment_records(db, None, state, limit, offset, cancellation)
+             offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0) -> list[PaymentRecord]:
+    return payment_records(db, None, filters, limit, offset)
+
+
+PAYMENT_CSV_COLUMNS = (
+    ("id", "Booking ID"),
+    ("station_name", "Station"),
+    ("operator_id", "Operator ID"),
+    ("operator_name", "Operator"),
+    ("status", "Booking status"),
+    ("confirmed_at", "Confirmed at (IST)"),
+    ("amount_paise", "Gross (paise)"),
+    ("commission_paise", "Commission (paise)"),
+    ("operator_share_paise", "Operator share (paise)"),
+    ("escrow_status", "Escrow status"),
+    ("settled_at", "Settled at (IST)"),
+    ("refunded_at", "Refunded at (IST)"),
+    ("refund_amount_paise", "Refund amount (paise)"),
+    ("cancelled_at", "Cancelled at (IST)"),
+    ("cancelled_by_role", "Cancelled by"),
+    ("cancellation_reason", "Cancellation reason"),
+)
+CSV_RESPONSE = {200: {"content": {"text/csv": {"schema": {"type": "string", "format": "binary"}}}}}
+
+
+def csv_cell(value: object) -> object:
+    if isinstance(value, datetime):
+        return value.astimezone(IST).isoformat()
+    if isinstance(value, str) and (value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))):
+        return "'" + value
+    return value
+
+
+def payment_csv_chunks(db: Connection, params: dict) -> Iterator[str]:
+    with db.cursor("payment_ledger_export") as cursor, StringIO(newline="") as buffer:
+        cursor.execute(PAYMENT_LEDGER_QUERY, params)
+        writer = csv.writer(buffer, quoting=csv.QUOTE_ALL)
+        buffer.write("\ufeff")
+        writer.writerow(title for _, title in PAYMENT_CSV_COLUMNS)
+        while rows := cursor.fetchmany(500):
+            writer.writerows([csv_cell(row[key]) for key, _ in PAYMENT_CSV_COLUMNS] for row in rows)
+            yield buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate(0)
+        if buffer.tell():
+            yield buffer.getvalue()
+
+
+def payment_export(db: Connection, operator_id: UUID | None, filters: PaymentLedgerFilters, filename: str) -> StreamingResponse:
+    params = payment_ledger_params(operator_id, filters)
+    return StreamingResponse(payment_csv_chunks(db, params), media_type="text/csv", headers={
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.get("/operator/wallet/entries/export", response_class=StreamingResponse, responses=CSV_RESPONSE)
+def export_wallet_entries(operator: Operator, db: Db, filters: LedgerFilters) -> StreamingResponse:
+    return payment_export(db, operator["id"], filters, "chargelink-earnings.csv")
+
+
+@router.get("/admin/payments/export", response_class=StreamingResponse, responses=CSV_RESPONSE)
+def export_payments(_: Admin, db: Db, filters: LedgerFilters) -> StreamingResponse:
+    return payment_export(db, None, filters, "chargelink-payments.csv")
 
 
 @router.get("/admin/payments/summary")

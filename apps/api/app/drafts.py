@@ -15,7 +15,7 @@ from app.evidence import ChargerDocument, ChargerProof, SampleProof, StationDocu
 from app.gallery import DraftGalleryPhoto, GalleryChanges, gallery_by_revision, normalize_photo
 from app.listings import (
     CONNECTORS, ChargerBatchResult, ChargerInput, SetupInput, StationInput, SubmissionResult,
-    create_station_records, latest_station_revision_id, owned_station, submit_new_chargers, submit_station_revision,
+    create_station_records, latest_revision_id, owned_station, submit_new_chargers, submit_station_revision,
     validate_listing_proofs,
 )
 from app.schemas import GalleryPhoto, PhotoSlot
@@ -25,6 +25,7 @@ router = APIRouter(tags=["station drafts"])
 ShortValue = Annotated[str, StringConstraints(max_length=120)]
 NumberValue = Annotated[str, StringConstraints(max_length=32)]
 TimeValue = Annotated[str, StringConstraints(max_length=16)]
+DraftChargerKey = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9-]+$", max_length=64)]
 DRAFT_FILE_LIMIT = 8 * 1024 * 1024
 
 
@@ -45,7 +46,6 @@ class DraftInterval(BaseModel):
 
 
 class DraftChargerFields(BaseModel):
-    key: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9-]+$", max_length=64)]
     charger_type: Literal["AC", "DC"] = "DC"
     connector_type: CONNECTORS = "CCS2"
     power_kw: NumberValue = ""
@@ -58,9 +58,18 @@ class DraftStation(DraftStationFields, GalleryChanges):
     remove_documents: list[StationDocument] = Field(default_factory=list, max_length=2)
 
 
-class DraftCharger(DraftChargerFields):
+class DraftChargerChange(DraftChargerFields):
     documents: list[ChargerProof] = Field(default_factory=list, max_length=2)
     remove_documents: list[ChargerDocument] = Field(default_factory=list, max_length=2)
+
+    @model_validator(mode="after")
+    def validate_documents(self):
+        validate_listing_proofs(None, self.documents)
+        return self
+
+
+class DraftCharger(DraftChargerChange):
+    key: DraftChargerKey
 
 
 class ChargerDraftInput(BaseModel):
@@ -71,8 +80,6 @@ class ChargerDraftInput(BaseModel):
     def distinct_items(self):
         if len({charger.key for charger in self.chargers}) != len(self.chargers):
             raise ValueError("Each charger in a draft must have a distinct key.")
-        for charger in self.chargers:
-            validate_listing_proofs(None, charger.documents)
         return self
 
 
@@ -106,8 +113,12 @@ class DraftStationView(DraftStationFields):
     photos: list[DraftGalleryPhoto] = Field(default_factory=list)
 
 
-class DraftChargerView(DraftChargerFields):
+class DraftChargerChangeView(DraftChargerFields):
     documents: list[DraftFileSummary]
+
+
+class DraftChargerView(DraftChargerChangeView):
+    key: DraftChargerKey
 
 
 class DraftSummary(BaseModel):
@@ -167,7 +178,7 @@ def check_version(current: int, version: int | None, *, submitted: bool) -> None
         raise HTTPException(409, "This draft changed in another tab. Reload it before continuing.")
 
 
-def merge_item(item: DraftStation | DraftCharger, previous: dict) -> dict:
+def merge_item(item: DraftStation | DraftChargerChange, previous: dict) -> dict:
     documents = {document["document_type"]: document for document in previous.get("documents", [])}
     for document_type in item.remove_documents:
         documents.pop(document_type, None)
@@ -218,16 +229,17 @@ def draft_view(row: Row) -> DraftView:
                      chargers=content["chargers"])
 
 
+def charger_input(item: dict, label: str = "Charger") -> ChargerInput:
+    if not fullmatch(r"\d+(?:\.\d{1,2})?", item["price"]):
+        raise HTTPException(422, f"{label}: enter a valid hourly rate with at most two decimal places.")
+    try:
+        return ChargerInput.model_validate({**item, "price_per_hour_paise": int(Decimal(item["price"]) * 100)})
+    except ValidationError as error:
+        raise HTTPException(422, f"{label}: {error.errors(include_input=False)[0]['msg']}") from error
+
+
 def charger_inputs(items: list[dict]) -> list[ChargerInput]:
-    chargers = []
-    for index, item in enumerate(items, start=1):
-        if not fullmatch(r"\d+(?:\.\d{1,2})?", item["price"]):
-            raise HTTPException(422, f"Charger {index}: enter a valid hourly rate with at most two decimal places.")
-        try:
-            chargers.append(ChargerInput.model_validate({**item, "price_per_hour_paise": int(Decimal(item["price"]) * 100)}))
-        except ValidationError as error:
-            raise HTTPException(422, f"Charger {index}: {error.errors(include_input=False)[0]['msg']}") from error
-    return chargers
+    return [charger_input(item, f"Charger {index}") for index, item in enumerate(items, start=1)]
 
 
 def station_input(content: dict) -> StationInput:
@@ -440,7 +452,7 @@ def list_revision_drafts(station_id: UUID, operator: Operator, db: Db) -> list[S
 @router.post("/operator/stations/{station_id}/revision-drafts", status_code=201)
 def create_revision_draft(station_id: UUID, payload: StationRevisionDraftInput, operator: Operator, db: Db) -> StationRevisionDraftView:
     owned_station(db, operator["id"], station_id, lock=True)
-    if latest_station_revision_id(db, station_id) != payload.base_revision_id:
+    if latest_revision_id(db, "station", station_id) != payload.base_revision_id:
         raise HTTPException(409, "The station has a newer revision. Reload the station before saving a draft.")
     row = db.execute("""
         INSERT INTO station_revision_drafts (id, station_id, operator_id, base_revision_id, content)

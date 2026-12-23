@@ -234,6 +234,15 @@ def owned_station(db: Connection, operator_id: UUID, station_id: UUID, *, lock: 
     return station
 
 
+def lock_owned_charger(db: Connection, operator_id: UUID, station_id: UUID, charger_id: UUID) -> None:
+    if not db.execute("""
+        SELECT c.id FROM chargers c JOIN stations s ON s.id = c.station_id
+        WHERE c.id = %s AND s.id = %s AND s.operator_id = %s AND c.archived_at IS NULL AND s.archived_at IS NULL
+        FOR UPDATE OF c
+    """, (charger_id, station_id, operator_id)).fetchone():
+        raise HTTPException(404, "Charger not found.")
+
+
 def save_proofs(db: Connection, proof: SampleProof | None, documents: list[StationProof] | list[ChargerProof],
                 target: TARGET, revision_id: UUID) -> None:
     if proof is None and not documents:
@@ -272,15 +281,16 @@ def next_submission_state(db: Connection, target: TARGET, parent_id: UUID) -> st
     return "resubmitted" if last and last["approval_status"] == "rejected" else "submitted"
 
 
-def latest_station_revision_id(db: Connection, station_id: UUID) -> UUID | None:
-    previous = db.execute("""
-        SELECT id FROM station_revisions WHERE station_id = %s ORDER BY created_at DESC, id DESC LIMIT 1
-    """, (station_id,)).fetchone()
+def latest_revision_id(db: Connection, target: TARGET, parent_id: UUID) -> UUID | None:
+    _, revisions, parent_column = revision_tables(target)
+    previous = db.execute(sql.SQL("""
+        SELECT id FROM {} WHERE {} = %s ORDER BY created_at DESC, id DESC LIMIT 1
+    """).format(revisions, parent_column), (parent_id,)).fetchone()
     return previous["id"] if previous else None
 
 
 def insert_station_revision(db: Connection, station_id: UUID, payload: StationInput, state: str) -> UUID:
-    previous = latest_station_revision_id(db, station_id)
+    previous = latest_revision_id(db, "station", station_id)
     revision = uuid4()
     db.execute("""
         INSERT INTO station_revisions (id, station_id, name, station_type, address, public_area,
@@ -338,7 +348,7 @@ def create_station(payload: SetupInput, operator: Operator, db: Db) -> Submissio
 def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID, payload: StationInput, *,
                             base_revision_id: UUID | None = None) -> UUID:
     owned_station(db, operator_id, station_id, lock=True)
-    if base_revision_id is not None and latest_station_revision_id(db, station_id) != base_revision_id:
+    if base_revision_id is not None and latest_revision_id(db, "station", station_id) != base_revision_id:
         raise HTTPException(409, "The station has a newer revision. Start a new draft from the current station before submitting.")
     revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
     capture_verifications(db, operator_id, [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
@@ -376,16 +386,20 @@ def add_charger_batch(station_id: UUID, payload: ChargerBatchInput, operator: Op
     return ChargerBatchResult(ids=ids)
 
 
+def submit_charger_revision(db: Connection, operator_id: UUID, station_id: UUID, charger_id: UUID, payload: ChargerInput, *,
+                            base_revision_id: UUID | None = None) -> UUID:
+    lock_owned_charger(db, operator_id, station_id, charger_id)
+    if base_revision_id is not None and latest_revision_id(db, "charger", charger_id) != base_revision_id:
+        raise HTTPException(409, "The charger has a newer revision. Start a new draft from the current charger before submitting.")
+    revision = insert_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
+    capture_verifications(db, operator_id, [("charger", revision)])
+    notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
+    return revision
+
+
 @router.post("/operator/stations/{station_id}/chargers/{charger_id}/revisions", status_code=201)
 def revise_charger(station_id: UUID, charger_id: UUID, payload: ChargerInput, operator: Operator, db: Db) -> SubmissionResult:
-    owned_station(db, operator["id"], station_id)
-    if not db.execute("""
-        SELECT id FROM chargers WHERE id = %s AND station_id = %s AND archived_at IS NULL FOR UPDATE
-    """, (charger_id, station_id)).fetchone():
-        raise HTTPException(404, "Charger not found.")
-    revision = insert_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
-    capture_verifications(db, operator["id"], [("charger", revision)])
-    notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
+    submit_charger_revision(db, operator["id"], station_id, charger_id, payload)
     db.commit()
     return SubmissionResult(id=charger_id)
 

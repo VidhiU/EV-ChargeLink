@@ -97,15 +97,16 @@ async function chargerBatchData(form: FormData) {
   return Promise.all(keys.map((key) => chargerData(form, `charger_${key}_`)));
 }
 
+async function chargerDraftFields(form: FormData, prefix = "") {
+  return { ...await chargerFormData(form, prefix), remove_documents: form.getAll(`${prefix}remove_document`).map(String) };
+}
+
 async function chargerDraftData(form: FormData) {
   const keys = chargerKeys(form);
   const version = value(form, "draft_version");
   return {
     version: version ? Number(version) : undefined,
-    chargers: await Promise.all(keys.map(async (key) => {
-      const prefix = `charger_${key}_`;
-      return { key, ...await chargerFormData(form, prefix), remove_documents: form.getAll(`${prefix}remove_document`).map(String) };
-    })),
+    chargers: await Promise.all(keys.map(async (key) => ({ key, ...await chargerDraftFields(form, `charger_${key}_`) }))),
   };
 }
 
@@ -183,30 +184,32 @@ export async function submitListingChange(_: FormState, form: FormData): Promise
   try {
     const uploadError = sampleFileError(form);
     if (uploadError) throw new ApiError(422, uploadError);
-    if (kind === "station") {
-      const stationDraft = encodeURIComponent(value(form, "station_draft_id"));
-      const revisionDrafts = `/api/v1/operator/stations/${station}/revision-drafts` as const;
+    if (kind === "station" || charger) {
+      const stationChange = kind === "station";
+      const revisionDraft = encodeURIComponent(value(form, stationChange ? "station_draft_id" : "charger_revision_draft_id"));
+      const listingPath = stationChange ? `/api/v1/operator/stations/${station}` as const
+        : `/api/v1/operator/stations/${station}/chargers/${charger}` as const;
+      const revisionDrafts = `${listingPath}/revision-drafts` as const;
       const saveDraft = value(form, "intent") === "draft";
-      if (saveDraft || stationDraft) {
+      if (saveDraft || revisionDraft) {
         const version = value(form, "draft_version");
         const data = {
           version: version ? Number(version) : undefined,
           base_revision_id: value(form, "base_revision_id"),
-          station: await stationDraftFields(form),
+          ...(stationChange ? { station: await stationDraftFields(form) } : { charger: await chargerDraftFields(form) }),
         };
         if (saveDraft) {
-          const saved = stationDraft
-            ? await api<Schema["StationRevisionDraftView"]>(`${revisionDrafts}/${stationDraft}`, { method: "PUT", body: JSON.stringify(data) }, token)
-            : await api<Schema["StationRevisionDraftView"]>(revisionDrafts, json(data), token);
-          destination = `${stationPath}?station_draft=${saved.id}#station-changes`;
+          const saved = revisionDraft
+            ? await api<{ id: string }>(`${revisionDrafts}/${revisionDraft}`, { method: "PUT", body: JSON.stringify(data) }, token)
+            : await api<{ id: string }>(revisionDrafts, json(data), token);
+          destination = stationChange ? `${stationPath}?station_draft=${saved.id}#station-changes`
+            : `${stationPath}?charger_edit_draft=${saved.id}#charger-${charger}`;
         } else {
-          await api(`${revisionDrafts}/${stationDraft}/submit`, json(data), token);
+          await api(`${revisionDrafts}/${revisionDraft}/submit`, json(data), token);
         }
       } else {
-        await api(`/api/v1/operator/stations/${station}/revisions`, json(await stationData(form)), token);
+        await api(`${listingPath}/revisions`, json(stationChange ? await stationData(form) : await chargerData(form)), token);
       }
-    } else if (charger) {
-      await api(`/api/v1/operator/stations/${station}/chargers/${charger}/revisions`, json(await chargerData(form)), token);
     } else if (value(form, "intent") === "draft") {
       const data = await chargerDraftData(form);
       const saved = draft
@@ -239,6 +242,22 @@ export async function discardStationRevisionDraft(_: FormState, form: FormData):
   const path = `/operator/stations/${station}`;
   revalidatePath(path);
   redirect(`${path}#station-revision-drafts`);
+}
+
+export async function discardChargerRevisionDraft(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("operator");
+  const station = encodeURIComponent(value(form, "station_id"));
+  const charger = encodeURIComponent(value(form, "charger_id"));
+  const draft = encodeURIComponent(value(form, "charger_revision_draft_id"));
+  const version = encodeURIComponent(value(form, "draft_version"));
+  try {
+    await api(`/api/v1/operator/stations/${station}/chargers/${charger}/revision-drafts/${draft}?version=${version}`, { method: "DELETE" }, token);
+  } catch (error) {
+    return errorState(error);
+  }
+  const path = `/operator/stations/${station}`;
+  revalidatePath(path);
+  redirect(`${path}#charger-${charger}`);
 }
 
 export async function discardChargerDraft(_: FormState, form: FormData): Promise<FormState> {

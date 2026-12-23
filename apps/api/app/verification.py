@@ -164,7 +164,7 @@ def run_verification(db: Connection) -> None:
         UPDATE listing_verifications SET outcome=%s, confidence=%s, risk=%s, findings=%s, checks=%s, sampled=%s,
             completed_at=now() WHERE id=%s
     """, (outcome, confidence, risk, Jsonb(findings), Jsonb([check.model_dump(mode="json") for check in checks]), sampled, item["id"]))
-    extra = dict(model=item["model_version"], confidence=confidence, risk=risk, findings=findings, sampled=sampled,
+    extra = dict(model=item["model_version"], outcome=outcome, confidence=confidence, risk=risk, findings=findings, sampled=sampled,
                  checks=[check.model_dump(mode="json") for check in checks], rules=rules)
     if decision:
         try:
@@ -177,7 +177,7 @@ def run_verification(db: Connection) -> None:
             sampled = False
             extra["sampled"] = False
             db.execute("UPDATE listing_verifications SET sampled = false WHERE id = %s", (item["id"],))
-    audit(db, "verification_finished", item["revision_id"], data=extra, automated=True)
+    audit(db, "verification_finished", item["revision_id"], reason=note, data=extra, automated=True)
     if sampled:
         notify_admins(db, f"verification:sample:{item['id']}", "A synthetic automatic approval was sampled.", "/admin/verification")
     if not decision:

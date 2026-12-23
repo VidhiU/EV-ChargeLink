@@ -1,20 +1,21 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
-import { istDate, istTime, rupees, titleCase } from "@/lib/booking-ui";
+import { istDate, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { adminTool } from "@/app/operations-actions";
 import { AppealCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
 import type { Appeal } from "@/app/operations-ui";
 import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
-import { ledgerFilters, PaymentLedger } from "@/app/payment-ledger";
+import { ledgerFilters, loadPaymentLedger, PaymentLedger } from "@/app/payment-ledger";
 import type { HistorySearch } from "@/app/booking-history-filters";
 import { companyDocuments, documentLabel, hostDocuments } from "@/app/evidence-ui";
+import { AuditHistory } from "../audit-history";
 
-type AuditItem = { id: string; action: string; actor: string | null; actor_type: string; created_at: string; reason: string | null; target_id: string | null };
 type Verification = { id: string; station_name: string; outcome: string; confidence: number | null; risk: string | null;
-  findings: string[]; model_version: string; completed_at: string | null; sampled: boolean; checks: Schema["EvidenceCheck"][] };
+  findings: string[]; model_version: string; completed_at: string | null; sampled: boolean; checks: Schema["EvidenceCheck"][];
+  station_revision_id: string | null; charger_revision_id: string | null };
 
 export default async function AdminPage({ params, searchParams }: {
   params: Promise<{section:string}>;
@@ -72,6 +73,7 @@ export default async function AdminPage({ params, searchParams }: {
             <p>{check.explanation} · {titleCase(check.risk)} risk{check.confidence != null && ` · ${check.confidence}%`}</p>
           </li>)}</ul>
         </details>}
+        <Link className="outline-button" href={`/admin/audit${query({ target_id: row.station_revision_id ?? row.charger_revision_id ?? undefined })}`}>View audit trail</Link>
       </li>)}</ul>
     </OperationsPage>;
   }
@@ -83,15 +85,15 @@ export default async function AdminPage({ params, searchParams }: {
   }
   if (section === "payments") {
     const filters = ledgerFilters(await searchParams);
-    const [summary, rows] = await Promise.all([
+    const [summary, ledger] = await Promise.all([
       api<Schema["AdminMoneySummary"]>("/api/v1/admin/payments/summary", {}, token),
-      api<Schema["PaymentRecord"][]>(`/api/v1/admin/payments${filters.request}`, {}, token),
+      loadPaymentLedger("admin", filters, token),
     ]);
     return <OperationsPage account={account} title="Payments & escrow">
       <dl className="metrics">{[["Held in escrow", summary.held_paise], ["Commission earned", summary.commission_paise],
         ["Refunds issued", summary.refunded_paise], ["Paid out to operators", summary.paid_out_paise]].map(([label, amount]) =>
         <div className="surface roomy" key={label}><dt>{label}</dt><dd>{rupees(Number(amount))}</dd></div>)}</dl>
-      <PaymentLedger records={rows} filters={filters} admin />
+      <PaymentLedger {...ledger} filters={filters} admin />
     </OperationsPage>;
   }
   if (section === "withdrawals") {
@@ -113,13 +115,8 @@ export default async function AdminPage({ params, searchParams }: {
     </OperationsPage>;
   }
   if (section === "audit") {
-    const rows = await api<AuditItem[]>("/api/v1/admin/audit", {}, token);
     return <OperationsPage account={account} title="Audit log">
-      {!rows.length && <Empty>No audit entries yet.</Empty>}
-      <ul className="stack-list">{rows.map((row) => <li className="surface row-card" key={row.id}>
-        <div><strong>{titleCase(row.action)}</strong><p>{row.actor || titleCase(row.actor_type)} · {istDate(row.created_at)} {istTime(row.created_at)} IST</p>
-          {row.reason && <p>{row.reason}</p>}</div>{row.target_id && <code>{row.target_id}</code>}
-      </li>)}</ul>
+      <AuditHistory search={await searchParams} token={token} />
     </OperationsPage>;
   }
   if (section !== "settings") notFound();

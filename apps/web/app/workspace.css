@@ -231,6 +231,7 @@ textarea.field { resize: vertical; }
 .past-bookings { margin-top: 22px; }
 .activity-list { display: grid; gap: 8px; margin-block: 10px; }
 .activity-list li { padding-block: 6px; border-bottom: 1px solid #e4e9e6; }
+.audit-data { white-space: pre-wrap; overflow-wrap: anywhere; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .88rem; }
 td, th { padding: 12px 14px; border-bottom: 1px solid #e4e9e6; }

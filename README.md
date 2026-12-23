@@ -51,6 +51,12 @@ On an existing station, open **Add chargers** and select **Save charger draft** 
 
 Open **Submit station changes** and select **Save station change draft** to save edits to an existing station, including verification samples, replacement gallery photos and planned photo removals. Resume or discard the draft from the station dashboard. **Submit station for review** sends those changes through the usual review process.
 
+For an individual charger, open **Submit charger changes** and select **Save charger change draft**. The draft saves the rate, operating hours, charger details and evidence uploads. Resume or discard it from that charger's card. Drivers keep the approved rate and hours until the submitted changes are approved.
+
+Download booking payments as CSV from **Wallet & payouts** as an operator or **Payments & escrow** as an admin. The download includes every row matching the applied escrow, cancellation and booking confirmation date filters across all pages. Dates use IST and monetary amounts are in paise.
+
+Admins can search the **Audit Log** by action, actor, reason or reference and filter by source and IST date. Open **View audit trail** on a verification run to see related events and their recorded model, confidence, risk and findings.
+
 Use **Driver gallery photos** during station setup or when submitting station changes. Pick up to four still JPEG, PNG or WebP images. The form accepts files up to 2 MB each and 8 MB in total including private proof samples. The admin previews proposed images in **Review Queue** and approves the station revision. Drivers then see the approved cover in discovery and can switch between photos on the station page. The original published gallery stays visible during review. Use synthetic gallery images in development.
 
 The driver map shows a station's average rating and a heart for saving or removing a favorite. Switching the selected vehicle immediately updates the compatible charger results. The station booking page also shows rated power guidance when the vehicle's charging limit is known.

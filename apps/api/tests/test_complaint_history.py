@@ -1,12 +1,14 @@
 import unittest
+from csv import DictReader
 from datetime import UTC, date, datetime, timedelta
+from io import StringIO
 from uuid import uuid4
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from app.database import connect
-from app.operations import ComplaintHistoryFilters, complaints, payment_records
+from app.operations import ComplaintHistoryFilters, PaymentLedgerFilters, complaints, payment_csv_chunks, payment_ledger_params, payment_records
 from app.seed import demo_id
 
 
@@ -102,7 +104,8 @@ class ComplaintHistoryTests(unittest.TestCase):
                 """, (uuid4(), actor["id"], pair[1]))
 
             def payments(owner, cancellation):
-                return {item.id: item for item in payment_records(db, owner, "refunded", 250, 0, cancellation)
+                filters = PaymentLedgerFilters(state="refunded", cancellation=cancellation)
+                return {item.id: item for item in payment_records(db, owner, filters, 250, 0)
                         if item.station_name == prefix}
 
             self.assertEqual(set(payments(operator["id"], "any")), {main[0][1], main[1][1]})
@@ -111,6 +114,39 @@ class ComplaintHistoryTests(unittest.TestCase):
             self.assertEqual(set(admin_cancellations), {main[1][1]})
             self.assertEqual(admin_cancellations[main[1][1]].cancelled_by_role, "admin")
             self.assertIsNotNone(admin_cancellations[main[1][1]].cancelled_at)
+
+            def export(owner, **options):
+                params = payment_ledger_params(owner, PaymentLedgerFilters(**options))
+                csv = "".join(payment_csv_chunks(db, params))
+                self.assertTrue(csv.startswith("\ufeff"))
+                return [row for row in DictReader(StringIO(csv.removeprefix("\ufeff"))) if row["Station"] == prefix]
+
+            second_day = {"from_date": date(2025, 7, 2), "to_date": date(2025, 7, 2)}
+            operator_rows = export(operator["id"], **second_day, state="held")
+            self.assertEqual(len(operator_rows), 72)
+            self.assertTrue(all(row["Operator ID"] == str(operator["id"]) for row in operator_rows))
+            self.assertEqual(operator_rows[-1]["Confirmed at (IST)"], "2025-07-02T00:00:00+05:30")
+            self.assertEqual(operator_rows[-1]["Booking ID"], str(main[30][1]))
+            self.assertEqual(len(export(None, **second_day)), 74)
+            page = payment_records(db, operator["id"], PaymentLedgerFilters(**second_day, state="held"), 25, 25)
+            self.assertEqual([row["Booking ID"] for row in operator_rows[25:50]], [str(row.id) for row in page])
+
+            reason = '  =1+1, "test"\nCancellation sample'
+            db.execute("UPDATE bookings SET cancellation_reason = %s WHERE id = %s", (reason, main[0][1]))
+            operator_cancel = export(operator["id"], state="refunded", cancellation="operator")
+            self.assertEqual(len(operator_cancel), 1)
+            self.assertEqual(operator_cancel[0]["Booking ID"], str(main[0][1]))
+            self.assertEqual(operator_cancel[0]["Cancellation reason"], "'" + reason)
+            self.assertEqual(operator_cancel[0]["Cancelled by"], "operator")
+            self.assertEqual(operator_cancel[0]["Gross (paise)"], "50000")
+            self.assertEqual(operator_cancel[0]["Commission (paise)"], "5000")
+            self.assertEqual(operator_cancel[0]["Operator share (paise)"], "45000")
+            self.assertEqual(operator_cancel[0]["Refund amount (paise)"], "50000")
+            self.assertEqual({row["Booking ID"] for row in export(None, state="refunded", cancellation="operator")},
+                             {str(main[0][1]), str(other_at_b[1])})
+            with self.assertRaises(HTTPException) as invalid_export:
+                export(None, from_date=date(2025, 7, 2), to_date=date(2025, 7, 1))
+            self.assertEqual(invalid_export.exception.status_code, 422)
 
 
 if __name__ == "__main__":

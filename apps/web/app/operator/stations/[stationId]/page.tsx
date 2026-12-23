@@ -3,15 +3,14 @@ import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
 import { istDate, istDay, istRange, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema, Station } from "@/lib/contracts";
-import { submitListingChange } from "@/app/booking-actions";
 import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { Empty, Status } from "@/app/operations-ui";
 import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { operatorTool } from "@/app/operations-actions";
-import { ChargerFields } from "../../charger-fields";
 import { ChargerAdditions } from "../../charger-additions";
+import { ChargerRevisions, loadChargerRevisionDrafts } from "../../charger-revisions";
 import { StationRevisions } from "../../station-revisions";
 import { ReviewList } from "../../review-list";
 import { EvidenceDocuments } from "@/app/evidence-ui";
@@ -70,7 +69,8 @@ export default async function OperatorStationDetails({ params, searchParams }: {
     </section>;
   } else {
     content = <StationAvailability station={station} day={searchValue(search.day)} chargerDraftId={searchValue(search.charger_draft)}
-      stationDraftId={searchValue(search.station_draft)} token={token} />;
+      stationDraftId={searchValue(search.station_draft)} chargerEditDraftId={searchValue(search.charger_edit_draft)}
+      editChargerId={searchValue(search.edit_charger)} token={token} />;
   }
 
   return <>
@@ -95,8 +95,8 @@ export default async function OperatorStationDetails({ params, searchParams }: {
   </>;
 }
 
-async function StationAvailability({ station, day, chargerDraftId, stationDraftId, token }: {
-  station: Station; day?: string; chargerDraftId?: string; stationDraftId?: string; token: string;
+async function StationAvailability({ station, day, chargerDraftId, stationDraftId, chargerEditDraftId, editChargerId, token }: {
+  station: Station; day?: string; chargerDraftId?: string; stationDraftId?: string; chargerEditDraftId?: string; editChargerId?: string; token: string;
 }) {
   const today = istDay();
   const date = day || today;
@@ -108,8 +108,8 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
     if (!(error instanceof ApiError) || error.status !== 422) throw error;
     dateError = error.message;
   }
+  const chargerRevisions = await loadChargerRevisionDrafts(station.id, chargerEditDraftId, token);
   const demo = process.env.SHOW_DEMO_ACCOUNTS === "true";
-  const target = <input type="hidden" name="station_id" value={station.id} />;
   return (
     <div className="stack-list">
       {["active", "paused"].includes(station.availability_status) && <WorkflowForm action={operatorTool}>
@@ -127,9 +127,10 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
           </form>
         </div>
         {dateError && <p className="form-error" role="alert">{dateError}</p>}
+        {chargerEditDraftId && !chargerRevisions.draft && <p className="form-error" role="alert">This charger change draft is no longer available.</p>}
         {!station.chargers.length && <p className="muted">Add a charger to see its daily availability.</p>}
         <ul className="stack-list">
-          {station.chargers.map((charger, index) => <li className="operator-bay" key={charger.id}>
+          {station.chargers.map((charger, index) => <li className="operator-bay" id={`charger-${charger.id}`} key={charger.id}>
             <div className="card-heading"><h3>Charger {index + 1} · {charger.connector_type} · {charger.charger_type} · {Number(charger.power_kw)} kW</h3>
               <div className="inline-form">
                 <span className={`badge ${charger.approval_status === "approved" ? "green" : "subtle"}`}>{titleCase(charger.approval_status)}</span>
@@ -147,13 +148,9 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
               <input type="hidden" name="status" value={charger.availability_status === "active" ? "paused" : "active"} />
               <button className="outline-button">{charger.availability_status === "active" ? "Pause charger" : "Resume charger"}</button>
             </WorkflowForm>}
-            {!awaiting.has(charger.approval_status) && <details className="edit-panel">
-              <summary>{charger.approval_status === "rejected" ? "Revise and resubmit charger" : "Submit charger changes"}</summary>
-              <WorkflowForm action={submitListingChange}>{target}<input type="hidden" name="kind" value="charger" />
-                <input type="hidden" name="charger_id" value={charger.id} /><ChargerFields charger={charger} offerProof={demo} />
-                <button className="green-button" type="submit">Submit charger for review</button>
-              </WorkflowForm>
-            </details>}
+            <ChargerRevisions stationId={station.id} charger={charger} startEdit={editChargerId === charger.id} offerProof={demo}
+              awaitingReview={awaiting.has(charger.approval_status)} drafts={chargerRevisions.drafts.filter((item) => item.charger_id === charger.id)}
+              draft={chargerRevisions.draft?.charger_id === charger.id ? chargerRevisions.draft : undefined} />
           </li>)}
         </ul>
       </section>

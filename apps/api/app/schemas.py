@@ -75,6 +75,7 @@ class OperatingHours(BaseModel):
 
 class ChargerSummary(BaseModel):
     id: UUID
+    revision_id: UUID
     charger_type: str
     connector_type: str
     power_kw: Decimal

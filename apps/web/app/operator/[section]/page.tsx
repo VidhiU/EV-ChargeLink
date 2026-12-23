@@ -9,7 +9,7 @@ import type { Appeal } from "@/app/operations-ui";
 import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { ReviewList } from "../review-list";
-import { ledgerFilters, PaymentLedger } from "@/app/payment-ledger";
+import { ledgerFilters, loadPaymentLedger, PaymentLedger } from "@/app/payment-ledger";
 import type { HistorySearch } from "@/app/booking-history-filters";
 
 export default async function OperatorPage({ params, searchParams }: { params: Promise<{section:string}>; searchParams: Promise<HistorySearch> }) {
@@ -42,9 +42,9 @@ export default async function OperatorPage({ params, searchParams }: { params: P
   }
   if (section !== "wallet") notFound();
   const filters = ledgerFilters(await searchParams);
-  const [wallet, records] = await Promise.all([
+  const [wallet, ledger] = await Promise.all([
     api<Schema["WalletSummary"]>("/api/v1/operator/wallet", {}, token),
-    api<Schema["PaymentRecord"][]>(`/api/v1/operator/wallet/entries${filters.request}`, {}, token),
+    loadPaymentLedger("operator", filters, token),
   ]);
   return <OperationsPage account={account} title="Wallet & payouts">
     <dl className="metrics">{[["Pending in escrow",wallet.pending_paise],["Redeemable",wallet.redeemable_paise],
@@ -59,7 +59,7 @@ export default async function OperatorPage({ params, searchParams }: { params: P
         <button className="green-button" disabled={wallet.redeemable_paise < wallet.minimum_withdrawal_paise}>Request withdrawal</button>
       </WorkflowForm>
     </section>
-    <PaymentLedger records={records} filters={filters} />
+    <PaymentLedger {...ledger} filters={filters} />
     <h2>Withdrawal history</h2>{!wallet.withdrawals.length && <Empty>No withdrawal requests yet.</Empty>}
     <ul className="stack-list">{wallet.withdrawals.map((row) => <li className="surface row-card" key={row.id}>
       <div><strong>{rupees(row.amount_paise)}</strong><p>{istDate(row.created_at)} · {istTime(row.created_at)} IST</p>
