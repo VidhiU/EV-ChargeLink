@@ -433,6 +433,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/bookings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Operator Booking History */
+        get: operations["operator_booking_history_api_v1_operator_bookings_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/bookings/{booking_id}": {
         parameters: {
             query?: never;
@@ -3010,6 +3027,18 @@ export interface components {
             refund_reason: string | null;
             complaint: components["schemas"]["BookingComplaintSummary"] | null;
         };
+        /** OperatorBookingHistory */
+        OperatorBookingHistory: {
+            upcoming: components["schemas"]["OperatorBookingPage"];
+            past: components["schemas"]["OperatorBookingPage"];
+        };
+        /** OperatorBookingPage */
+        OperatorBookingPage: {
+            /** Bookings */
+            bookings: components["schemas"]["OperatorBookingView"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** OperatorBookingView */
         OperatorBookingView: {
             /**
@@ -4886,6 +4915,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperatorBookingView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    operator_booking_history_api_v1_operator_bookings_history_get: {
+        parameters: {
+            query?: {
+                status?: ("pending_payment" | "expired" | "confirmed" | "completed" | "cancelled") | null;
+                from_date?: string | null;
+                to_date?: string | null;
+                station_id?: string | null;
+                charger_id?: string | null;
+                payment_status?: ("test_paid" | "refunded") | null;
+                complaint_status?: ("none" | "raised" | "under_review" | "rejected" | "resolved" | "withdrawn") | null;
+                sort?: "newest" | "oldest";
+                upcoming_cursor?: string | null;
+                past_cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorBookingHistory"];
                 };
             };
             /** @description Validation Error */

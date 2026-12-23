@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 from psycopg.types.json import Jsonb
 
 from app.auth import Driver, Operator, require_development
@@ -18,6 +18,7 @@ router = APIRouter(tags=["bookings"])
 IST = ZoneInfo("Asia/Kolkata")
 HOUR = timedelta(hours=1)
 OCCUPIED_STATES = ("pending_payment", "confirmed", "completed")
+OPERATOR_BOOKING_PAGE_SIZE = 25
 BookingStatus = Literal["pending_payment", "expired", "confirmed", "completed", "cancelled"]
 SlotStatus = Literal["available", "held", "booked", "past"]
 OperatorSlotStatus = Literal[SlotStatus, "outside_operating_hours", "paused", "unavailable"]
@@ -149,6 +150,26 @@ class OperatorHistoryFilters(BookingHistoryFilters):
     payment_status: Literal["test_paid", "refunded"] | None = None
     complaint_status: Literal["none", "raised", "under_review", "rejected", "resolved", "withdrawn"] | None = None
     sort: Literal["newest", "oldest"] = "newest"
+
+
+class OperatorBookingHistoryFilters(OperatorHistoryFilters):
+    upcoming_cursor: str | None = Field(default=None, max_length=200)
+    past_cursor: str | None = Field(default=None, max_length=200)
+
+
+class OperatorBookingPosition(BaseModel):
+    id: UUID
+    starts_at: AwareDatetime
+
+
+class OperatorBookingPage(BaseModel):
+    bookings: list[OperatorBookingView]
+    next_cursor: str | None
+
+
+class OperatorBookingHistory(BaseModel):
+    upcoming: OperatorBookingPage
+    past: OperatorBookingPage
 
 
 def vehicle_for(db: Connection, driver_id: UUID, vehicle_id: UUID | None = None) -> Row:
@@ -557,6 +578,13 @@ OPERATOR_BOOKING_FROM = """
         WHERE t.operator_id = %s AND b.confirmed_at IS NOT NULL
 """
 
+OPERATOR_BOOKING_FILTERS = """
+    AND t.id = coalesce(%s, t.id) AND c.id = coalesce(%s, c.id)
+    AND b.status = coalesce(%s, b.status)
+    AND (%s::text IS NULL OR coalesce(co.status, 'none') = %s)
+    AND (%s::text IS NULL OR CASE WHEN r.booking_id IS NULL THEN 'test_paid' ELSE 'refunded' END = %s)
+""" + BOOKING_DATE_FILTER
+
 
 def operator_booking_view(row: Row) -> OperatorBookingView:
     return OperatorBookingView(
@@ -571,17 +599,61 @@ def operator_booking_view(row: Row) -> OperatorBookingView:
 def get_operator_bookings(operator: Operator, db: Db, filters: Annotated[OperatorHistoryFilters, Query()]) -> list[OperatorBookingView]:
     filters.validate_dates()
     direction = "ASC" if filters.sort == "oldest" else "DESC"
-    rows = db.execute("SELECT " + OPERATOR_BOOKING_COLUMNS + OPERATOR_BOOKING_FROM + """
-        AND t.id = coalesce(%s, t.id) AND c.id = coalesce(%s, c.id)
-        AND b.status = coalesce(%s, b.status)
-        AND (%s::text IS NULL OR coalesce(co.status, 'none') = %s)
-        AND (%s::text IS NULL OR CASE WHEN r.booking_id IS NULL THEN 'test_paid' ELSE 'refunded' END = %s)
-    """ + BOOKING_DATE_FILTER + f" ORDER BY s.starts_at {direction}, b.id {direction} LIMIT 100", (
-        operator["id"], filters.station_id, filters.charger_id, filters.status,
+    rows = db.execute("SELECT " + OPERATOR_BOOKING_COLUMNS + OPERATOR_BOOKING_FROM + OPERATOR_BOOKING_FILTERS +
+                      f" ORDER BY s.starts_at {direction}, b.id {direction} LIMIT 100",
+                      operator_history_params(operator["id"], filters))
+    return [operator_booking_view(row) for row in rows]
+
+
+def operator_history_params(operator_id: UUID, filters: OperatorHistoryFilters) -> tuple:
+    return (operator_id, filters.station_id, filters.charger_id, filters.status,
         filters.complaint_status, filters.complaint_status, filters.payment_status, filters.payment_status,
         filters.from_date, filters.to_date,
-    ))
-    return [operator_booking_view(row) for row in rows]
+    )
+
+
+def operator_position_params(cursor: str | None) -> tuple:
+    if cursor is None:
+        return None, None, None
+    try:
+        position = OperatorBookingPosition.model_validate_json(cursor)
+    except ValidationError as error:
+        raise HTTPException(422, "This session history page link is invalid.") from error
+    return position.starts_at, position.starts_at, position.id
+
+
+def operator_booking_page(rows: list[Row], *, newest_first: bool = False) -> OperatorBookingPage:
+    rows.sort(key=lambda row: (row["starts_at"], row["id"]), reverse=newest_first)
+    visible = rows[:OPERATOR_BOOKING_PAGE_SIZE]
+    cursor = (OperatorBookingPosition.model_validate(visible[-1]).model_dump_json()
+              if len(rows) > OPERATOR_BOOKING_PAGE_SIZE else None)
+    return OperatorBookingPage(bookings=[operator_booking_view(row) for row in visible], next_cursor=cursor)
+
+
+@router.get("/operator/bookings/history")
+def operator_booking_history(operator: Operator, db: Db,
+                             filters: Annotated[OperatorBookingHistoryFilters, Query()]) -> OperatorBookingHistory:
+    filters.validate_dates()
+    newest_first = filters.sort == "newest"
+    direction, comparison = ("DESC", "<") if newest_first else ("ASC", ">")
+    limit = OPERATOR_BOOKING_PAGE_SIZE + 1
+    rows = db.execute("WITH matching_bookings AS NOT MATERIALIZED (SELECT " + OPERATOR_BOOKING_COLUMNS + """,
+        b.status = 'confirmed' AND s.starts_at > %s AS upcoming
+    """ + OPERATOR_BOOKING_FROM + OPERATOR_BOOKING_FILTERS + f"""
+    )
+    (SELECT * FROM matching_bookings WHERE upcoming
+        AND (%s::timestamptz IS NULL OR (starts_at, id) > (%s, %s))
+        ORDER BY starts_at, id LIMIT %s)
+    UNION ALL
+    (SELECT * FROM matching_bookings WHERE NOT upcoming
+        AND (%s::timestamptz IS NULL OR (starts_at, id) {comparison} (%s, %s))
+        ORDER BY starts_at {direction}, id {direction} LIMIT %s)
+    """, (datetime.now(UTC) - HOUR, *operator_history_params(operator["id"], filters),
+          *operator_position_params(filters.upcoming_cursor), limit, *operator_position_params(filters.past_cursor), limit)).fetchall()
+    return OperatorBookingHistory(
+        upcoming=operator_booking_page([row for row in rows if row["upcoming"]]),
+        past=operator_booking_page([row for row in rows if not row["upcoming"]], newest_first=newest_first),
+    )
 
 
 @router.get("/operator/bookings/{booking_id}")
