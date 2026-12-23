@@ -49,6 +49,9 @@ class OperatorProfile(BaseModel):
     phone: str | None
     email: str
     payout_destination: PayoutDestination
+    active_station_count: int = 0
+    approved_charger_count: int = 0
+    average_rating: float | None = None
 
 
 class VehicleSummary(BaseModel):

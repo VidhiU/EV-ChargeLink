@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
-import { istDate, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
+import { istDate, istRange, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { adminTool } from "@/app/operations-actions";
-import { Empty, OperationsPage, Status, type Complaint } from "@/app/operations-ui";
+import { Empty, OperationsPage, Status } from "@/app/operations-ui";
 import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { WorkflowForm } from "@/app/workflow-form";
 import { listingStates, operatorTypes } from "../operator-labels";
@@ -25,9 +25,6 @@ type AccountDetails = Schema["AccountDirectoryEntry"] & {
   role: "driver" | "operator";
   stations?: AdminStation[];
   vehicles?: {make:string;model:string;registration_number:string;connector_type:string;archived_at:string|null}[];
-  bookings?: {id:string;starts_at:string;status:string;snapshot:{station_name:string}}[];
-  payments?: Schema["PaymentActivityPage"];
-  complaints?: Complaint[];
   payout_destination?: Schema["OperatorProfile"]["payout_destination"];
   profile_documents?: Schema["OperatorDocuments"];
 };
@@ -37,13 +34,28 @@ export default async function AccountDetailsPage({ params, searchParams }: {
 }) {
   const { account, token } = await requireWorkspace("admin");
   const { accountId } = await params;
-  const paymentCursor = searchValue((await searchParams).payment_cursor);
+  const search = await searchParams;
+  const pages = { booking_cursor: searchValue(search.booking_cursor), payment_cursor: searchValue(search.payment_cursor),
+    complaint_offset: searchValue(search.complaint_offset) };
+  const path = `/admin/accounts/${accountId}`;
+  const pageLink = (key: keyof typeof pages, value: string | undefined, anchor: string) =>
+    path + query({ ...pages, [key]: value }) + anchor;
   let details: AccountDetails;
   try {
-    details = await api(`/api/v1/admin/accounts/${encodeURIComponent(accountId)}${query({ payment_cursor: paymentCursor })}`, {}, token);
+    details = await api(`/api/v1/admin/accounts/${encodeURIComponent(accountId)}?include_history=false`, {}, token);
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 422)) notFound();
     throw error;
+  }
+  let history: Schema["DriverAccountHistory"] | undefined;
+  let historyError: string | undefined;
+  if (details.role === "driver") {
+    try {
+      history = await api(`/api/v1/admin/accounts/${encodeURIComponent(accountId)}/history${query(pages)}`, {}, token);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 422) throw error;
+      historyError = error.message;
+    }
   }
   return <OperationsPage account={account} title={details.company || details.display_name}>
     <Link className="breadcrumb" href={details.role === "operator" ? "/admin/accounts?role=operator" : "/admin/accounts"}>
@@ -65,22 +77,36 @@ export default async function AccountDetailsPage({ params, searchParams }: {
       <ul className="activity-list">{details.vehicles?.map((vehicle, index) => <li key={index}>
         {vehicle.make} {vehicle.model} · {vehicle.registration_number} · {vehicle.connector_type}
         {vehicle.archived_at && " · Archived"}</li>)}</ul>
-      <h2>Recent bookings ({details.booking_count} total)</h2><ul className="activity-list">{details.bookings?.map((booking) => <li key={booking.id}>
-        {booking.snapshot.station_name} · {istDate(booking.starts_at)} <Status status={booking.status} /></li>)}</ul>
-    </section><section className="surface roomy stack-list"><h2>Payment history</h2>
-      {!details.payments?.entries.length && <Empty>No payment activity.</Empty>}
-      <ul className="activity-list">{details.payments?.entries.map((entry) => <li key={`${entry.kind}-${entry.id}`}>
+    </section>{historyError && <section className="surface roomy stack-list">
+      <p className="form-error" role="alert">{historyError}</p><Link href={path} className="outline-button">Reset history pages</Link>
+    </section>}{history && <><section id="user-bookings" className="surface roomy stack-list"><h2>Booking history ({details.booking_count} total)</h2>
+      {!history.bookings.bookings.length && <Empty>No bookings on this page.</Empty>}
+      <ul className="activity-list">{history.bookings.bookings.map((booking) => <li key={booking.id}>
+        <div className="card-heading"><strong>{booking.station_name}</strong><Status status={booking.status} /></div>
+        <p>{istDate(booking.starts_at)} · {istRange(booking.starts_at, booking.ends_at)}</p>
+        <p>{booking.vehicle} · {booking.vehicle_registration} · {booking.connector_type}</p>
+        <p>{rupees(booking.amount_paise)} · {titleCase(booking.payment_status)}
+          {booking.complaint_status && ` · Complaint ${titleCase(booking.complaint_status)}`}</p>
+        <p className="muted">Booking {booking.id}</p>
+      </li>)}</ul>
+      {(pages.booking_cursor || history.bookings.next_cursor) && <nav className="inline-form" aria-label="User booking history pages">
+        {pages.booking_cursor && <Link className="outline-button" href={pageLink("booking_cursor", undefined, "#user-bookings")}>Newest bookings</Link>}
+        {history.bookings.next_cursor && <Link className="outline-button" href={pageLink("booking_cursor", history.bookings.next_cursor, "#user-bookings")}>Older bookings</Link>}
+      </nav>}
+    </section><section id="user-payments" className="surface roomy stack-list"><h2>Payment history</h2>
+      {!history.payments.entries.length && <Empty>No payment activity.</Empty>}
+      <ul className="activity-list">{history.payments.entries.map((entry) => <li key={`${entry.kind}-${entry.id}`}>
         <div className="card-heading"><strong>{entry.station_name}</strong><Status status={entry.kind === "payment" ? "paid" : entry.kind === "refund" ? "refunded" : "declined"} /></div>
         <p>{rupees(entry.amount_paise)} · {istDate(entry.occurred_at)} · {istTime(entry.occurred_at)} IST</p>
         <p className="muted">Booking {entry.booking_id}</p>{entry.payment_reference && <p className="muted">Test reference {entry.payment_reference}</p>}
       </li>)}</ul>
-      {(paymentCursor || details.payments?.older_cursor) && <nav className="inline-form" aria-label="User payment history pages">
-        {paymentCursor && <Link className="outline-button" href={`/admin/accounts/${accountId}`}>Newest entries</Link>}
-        {details.payments?.older_cursor && <Link className="outline-button" href={`/admin/accounts/${accountId}${query({ payment_cursor: details.payments.older_cursor })}`}>Older entries</Link>}
+      {(pages.payment_cursor || history.payments.older_cursor) && <nav className="inline-form" aria-label="User payment history pages">
+        {pages.payment_cursor && <Link className="outline-button" href={pageLink("payment_cursor", undefined, "#user-payments")}>Newest entries</Link>}
+        {history.payments.older_cursor && <Link className="outline-button" href={pageLink("payment_cursor", history.payments.older_cursor, "#user-payments")}>Older entries</Link>}
       </nav>}
-    </section><section className="surface roomy stack-list"><h2>Complaints</h2>
-      {!details.complaints?.length && <Empty>No complaints.</Empty>}
-      <ul className="activity-list">{details.complaints?.map((complaint) => <li key={complaint.id}>
+    </section><section id="user-complaints" className="surface roomy stack-list"><h2>Complaints</h2>
+      {!history.complaints.length && <Empty>No complaints on this page.</Empty>}
+      <ul className="activity-list">{history.complaints.map((complaint) => <li key={complaint.id}>
         <div className="card-heading"><strong>{complaint.station_name} · {titleCase(complaint.category)}</strong><Status status={complaint.status} /></div>
         <p>{complaint.description}</p><p className="muted">Booking {complaint.booking_id} · {istDate(complaint.created_at)}</p>
         {complaint.filename && <a className="outline-button" href={`/api/complaint-photo/${complaint.id}`}>Download attachment</a>}
@@ -89,7 +115,11 @@ export default async function AccountDetailsPage({ params, searchParams }: {
           {event.remark && <p>{event.remark}</p>}
         </li>)}</ul>
       </li>)}</ul>
-    </section></> : <><section className="stack-list"><h2>Operator verification documents</h2>
+      {(Number(pages.complaint_offset ?? 0) > 0 || history.next_complaint_offset != null) && <nav className="inline-form" aria-label="User complaint history pages">
+        {Number(pages.complaint_offset ?? 0) > 0 && <Link className="outline-button" href={pageLink("complaint_offset", String(Math.max(0, Number(pages.complaint_offset) - 25)), "#user-complaints")}>Previous page</Link>}
+        {history.next_complaint_offset != null && <Link className="outline-button" href={pageLink("complaint_offset", String(history.next_complaint_offset), "#user-complaints")}>Next page</Link>}
+      </nav>}
+    </section></>}</> : <><section className="stack-list"><h2>Operator verification documents</h2>
       {details.profile_documents && <div className="surface roomy">
         <strong>Required for new submissions</strong>
         <p>{details.profile_documents.policy.required_documents.map(documentLabel).join(", ") || "No required profile documents"}</p>

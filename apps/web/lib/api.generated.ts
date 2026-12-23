@@ -72,6 +72,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Security */
+        get: operations["account_security_api_v1_auth_security_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Password */
+        post: operations["change_password_api_v1_auth_password_change_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Session */
+        delete: operations["revoke_session_api_v1_auth_sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke All Sessions */
+        delete: operations["revoke_all_sessions_api_v1_auth_sessions_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/session": {
         parameters: {
             query?: never;
@@ -376,6 +444,23 @@ export interface paths {
         put?: never;
         /** Hold Slot */
         post: operations["hold_slot_api_v1_driver_bookings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/driver/bookings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Driver Booking History */
+        get: operations["driver_booking_history_api_v1_driver_bookings_history_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1121,6 +1206,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/accounts/{account_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Driver History */
+        get: operations["admin_driver_history_api_v1_admin_accounts__account_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/documents": {
         parameters: {
             query?: never;
@@ -1719,6 +1821,54 @@ export interface components {
             vehicle_count: number;
             /** Booking Count */
             booking_count: number;
+        };
+        /** AccountSecurity */
+        AccountSecurity: {
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string;
+            /** Phone */
+            phone: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Signed In At */
+            last_signed_in_at: string | null;
+            /** Password Changed At */
+            password_changed_at: string | null;
+            /** Can Change Password */
+            can_change_password: boolean;
+            /** Sessions */
+            sessions: components["schemas"]["ActiveSession"][];
+            /** Approval Revocations */
+            approval_revocations?: number | null;
+            /** Escalated Resolutions */
+            escalated_resolutions?: number | null;
+        };
+        /** ActiveSession */
+        ActiveSession: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Current */
+            current: boolean;
+            /** Client Label */
+            client_label: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /** AddressMatch */
         AddressMatch: {
@@ -2672,6 +2822,15 @@ export interface components {
             /** Chargers */
             chargers: components["schemas"]["DraftChargerView"][];
         };
+        /** DriverAccountHistory */
+        DriverAccountHistory: {
+            bookings: components["schemas"]["DriverBookingPage"];
+            payments: components["schemas"]["PaymentActivityPage"];
+            /** Complaints */
+            complaints: components["schemas"]["ComplaintRecord"][];
+            /** Next Complaint Offset */
+            next_complaint_offset: number | null;
+        };
         /** DriverBookingDetail */
         DriverBookingDetail: {
             /**
@@ -2737,6 +2896,13 @@ export interface components {
             refunded_at: string | null;
             /** Refund Reason */
             refund_reason: string | null;
+        };
+        /** DriverBookingPage */
+        DriverBookingPage: {
+            /** Bookings */
+            bookings: components["schemas"]["BookingView"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** DriverProfile */
         DriverProfile: {
@@ -3152,6 +3318,18 @@ export interface components {
              * @enum {string}
              */
             payout_destination: "demo_wallet" | "demo_bank";
+            /**
+             * Active Station Count
+             * @default 0
+             */
+            active_station_count: number;
+            /**
+             * Approved Charger Count
+             * @default 0
+             */
+            approved_charger_count: number;
+            /** Average Rating */
+            average_rating?: number | null;
         };
         /** OperatorProfileInput */
         OperatorProfileInput: {
@@ -3200,6 +3378,19 @@ export interface components {
             withdrawals: components["schemas"]["WithdrawalRecord"][];
             /** Older Cursor */
             older_cursor: string | null;
+        };
+        /** PasswordChange */
+        PasswordChange: {
+            /**
+             * Current Password
+             * Format: password
+             */
+            current_password: string;
+            /**
+             * New Password
+             * Format: password
+             */
+            new_password: string;
         };
         /** PasswordLogin */
         PasswordLogin: {
@@ -4164,6 +4355,106 @@ export interface operations {
             };
         };
     };
+    account_security_api_v1_auth_security_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSecurity"];
+                };
+            };
+        };
+    };
+    change_password_api_v1_auth_password_change_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_session_api_v1_auth_sessions__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_all_sessions_api_v1_auth_sessions_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     logout_api_v1_auth_session_delete: {
         parameters: {
             query?: never;
@@ -4811,6 +5102,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    driver_booking_history_api_v1_driver_bookings_history_get: {
+        parameters: {
+            query?: {
+                status?: ("pending_payment" | "expired" | "confirmed" | "completed" | "cancelled") | null;
+                from_date?: string | null;
+                to_date?: string | null;
+                q?: string;
+                sort?: "newest" | "oldest";
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriverBookingPage"];
                 };
             };
             /** @description Validation Error */
@@ -6357,6 +6684,7 @@ export interface operations {
         parameters: {
             query?: {
                 payment_cursor?: string | null;
+                include_history?: boolean;
             };
             header?: never;
             path: {
@@ -6375,6 +6703,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_driver_history_api_v1_admin_accounts__account_id__history_get: {
+        parameters: {
+            query?: {
+                booking_cursor?: string | null;
+                payment_cursor?: string | null;
+                complaint_offset?: number;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriverAccountHistory"];
                 };
             };
             /** @description Validation Error */

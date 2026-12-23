@@ -13,7 +13,8 @@ const moreNavigation = {
   operator: [["Complaints", "/operator/complaints"], ["Wallet & Payouts", "/operator/wallet"], ["Reviews", "/operator/reviews"], ["Listing appeals", "/operator/appeals"], ["Operator profile", "/operator/profile"], ["Verification documents", "/operator/documents"]],
   admin: [["Operators & Stations", "/admin/accounts?role=operator"], ["Users", "/admin/accounts"],
     ["Complaints", "/admin/complaints"], ["Payments & Escrow", "/admin/payments"], ["Withdrawals", "/admin/withdrawals"],
-    ["Platform Settings", "/admin/settings"], ["Verification", "/admin/verification"], ["Listing appeals", "/admin/appeals"], ["Audit Log", "/admin/audit"]],
+    ["Platform Settings", "/admin/settings"], ["Verification", "/admin/verification"], ["Listing appeals", "/admin/appeals"], ["Audit Log", "/admin/audit"],
+    ["Profile & Security", "/admin/profile"]],
 };
 
 export function WorkspaceHeader({ account, active, vehicle, minimal = false }: {
@@ -49,10 +50,14 @@ export function WorkspaceHeader({ account, active, vehicle, minimal = false }: {
               <small>{vehicle.registration_number}</small>
               <span className="badge green">{vehicle.connector_type}</span>
             </Link>}
-            <span className="profile-chip" title={account.display_name}>
+            {role && !minimal && <Link className="workspace-notification" href="/account/notifications" aria-label="Notifications" title="Notifications">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/design/profile/notification-bell.svg" alt="" />
+            </Link>}
+            <Link className="profile-chip" title="Open account profile" href={`/${account.role}/profile`}>
               <span className="initial">{account.display_name.charAt(0).toUpperCase()}</span>
               {account.display_name.split(" ")[0]}
-            </span>
+            </Link>
             {role && !minimal && <details className="workspace-menu">
               <summary>More</summary>
               <nav aria-label="More workspace pages">

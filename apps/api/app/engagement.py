@@ -7,11 +7,11 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, Validat
 from psycopg.errors import UniqueViolation
 
 from app.auth import Admin, CurrentAccount, Driver, Operator
-from app.bookings import BOOKING_DETAILS, PUBLIC_CATALOG
+from app.bookings import BOOKING_DETAILS, PUBLIC_CATALOG, DriverBookingPage, DriverHistoryFilters, driver_history_page
 from app.database import Connection, Db
 from app.evidence import operator_documents
 from app.listings import Name, VehicleInput, owned_station
-from app.operations import complaint_records
+from app.operations import ComplaintHistoryFilters, ComplaintRecord, complaint_records
 from app.schemas import OperatorProfile, PayoutDestination, Phone, VehicleSummary
 
 router = APIRouter(tags=["accounts and engagement"])
@@ -68,6 +68,13 @@ class PaymentActivityPage(BaseModel):
     older_cursor: str | None
 
 
+class DriverAccountHistory(BaseModel):
+    bookings: DriverBookingPage
+    payments: PaymentActivityPage
+    complaints: list[ComplaintRecord]
+    next_complaint_offset: int | None
+
+
 class AccountDirectoryEntry(BaseModel):
     id: UUID
     display_name: str
@@ -94,7 +101,15 @@ class OperatorProfileInput(BaseModel):
 @router.get("/operator/profile")
 def get_operator_profile(operator: Operator, db: Db) -> OperatorProfile:
     row = db.execute("""
-        SELECT a.display_name, a.phone, a.email, o.name AS company, o.operator_type, o.payout_destination
+        SELECT a.display_name, a.phone, a.email, o.name AS company, o.operator_type, o.payout_destination,
+            (SELECT count(*) FROM stations s WHERE s.operator_id = a.id AND s.archived_at IS NULL
+                AND s.availability_status = 'active' AND EXISTS (
+                    SELECT 1 FROM station_revisions r WHERE r.station_id = s.id AND r.is_published)) AS active_station_count,
+            (SELECT count(*) FROM chargers c JOIN stations s ON s.id = c.station_id WHERE s.operator_id = a.id
+                AND c.archived_at IS NULL AND s.archived_at IS NULL AND EXISTS (
+                    SELECT 1 FROM charger_revisions r WHERE r.charger_id = c.id AND r.is_published)) AS approved_charger_count,
+            (SELECT avg(r.rating) FROM station_reviews r JOIN stations s ON s.id = r.station_id
+                WHERE s.operator_id = a.id AND r.removed_at IS NULL) AS average_rating
         FROM accounts a JOIN operator_profiles o ON o.account_id = a.id WHERE a.id = %s
     """, (operator["id"],)).fetchone()
     if row is None:
@@ -387,7 +402,8 @@ def account_directory(
 
 @router.get("/admin/accounts/{account_id}")
 def account_details(account_id: UUID, admin: Admin, db: Db,
-                    payment_cursor: Annotated[str | None, Query(max_length=200)] = None) -> dict:
+                    payment_cursor: Annotated[str | None, Query(max_length=200)] = None,
+                    include_history: bool = True) -> dict:
     account = db.execute("SELECT " + DIRECTORY_FIELDS + DIRECTORY_ACCOUNTS +
                          " WHERE a.id = %s AND a.role IN ('driver','operator')", (account_id,)).fetchone()
     if not account:
@@ -397,11 +413,12 @@ def account_details(account_id: UUID, admin: Admin, db: Db,
             SELECT make, model, registration_number, connector_type, archived_at FROM vehicles
             WHERE driver_id = %s ORDER BY created_at DESC
         """, (account_id,)).fetchall()
-        account["bookings"] = db.execute(BOOKING_DETAILS + """
-            WHERE b.driver_id = %s ORDER BY s.starts_at DESC LIMIT 100
-        """, (account_id,)).fetchall()
-        account["payments"] = payment_activity(db, account_id, PaymentHistoryFilters(cursor=payment_cursor))
-        account["complaints"] = complaint_records(db, admin, driver_id=account_id)
+        if include_history:
+            account["bookings"] = db.execute(BOOKING_DETAILS + """
+                WHERE b.driver_id = %s ORDER BY s.starts_at DESC LIMIT 100
+            """, (account_id,)).fetchall()
+            account["payments"] = payment_activity(db, account_id, PaymentHistoryFilters(cursor=payment_cursor))
+            account["complaints"] = complaint_records(db, admin, driver_id=account_id)
     else:
         account["payout_destination"] = db.execute("SELECT payout_destination FROM operator_profiles WHERE account_id = %s",
                                                     (account_id,)).fetchone()["payout_destination"]
@@ -458,3 +475,21 @@ def account_details(account_id: UUID, admin: Admin, db: Db,
         """, (account_id, list(stations))):
             stations[row["station_id"]]["evidence"].append(row)
     return account
+
+
+@router.get("/admin/accounts/{account_id}/history")
+def admin_driver_history(account_id: UUID, admin: Admin, db: Db,
+                         booking_cursor: Annotated[str | None, Query(max_length=200)] = None,
+                         payment_cursor: Annotated[str | None, Query(max_length=200)] = None,
+                         complaint_offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0) -> DriverAccountHistory:
+    if not db.execute("SELECT 1 FROM accounts WHERE id = %s AND role = 'driver'", (account_id,)).fetchone():
+        raise HTTPException(404, "Driver account not found.")
+    complaint_page_size = 25
+    rows = complaint_records(db, admin, driver_id=account_id,
+                             filters=ComplaintHistoryFilters(limit=complaint_page_size + 1, offset=complaint_offset))
+    return DriverAccountHistory(
+        bookings=driver_history_page(db, account_id, DriverHistoryFilters(cursor=booking_cursor)),
+        payments=payment_activity(db, account_id, PaymentHistoryFilters(cursor=payment_cursor)),
+        complaints=[ComplaintRecord.model_validate(row) for row in rows[:complaint_page_size]],
+        next_complaint_offset=complaint_offset + complaint_page_size if len(rows) > complaint_page_size else None,
+    )
