@@ -1,14 +1,16 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { api, ApiError, requireWorkspace, sessionCookie } from "@/lib/api";
+import { api, ApiError, getSession, requireWorkspace, sessionCookie } from "@/lib/api";
 import type { SessionStarted, SignInState } from "@/lib/contracts";
 import { driverLocationCookie, validPosition } from "@/lib/driver-location";
+import type { FormState } from "./workflow-form";
 
-async function storeSession(session: SessionStarted) {
+async function storeSession(session: SessionStarted, resetLocation = true) {
   const jar = await cookies();
-  jar.delete(driverLocationCookie);
+  if (resetLocation) jar.delete(driverLocationCookie);
   jar.set(sessionCookie, session.token, {
     httpOnly: true,
     sameSite: "lax",
@@ -16,6 +18,10 @@ async function storeSession(session: SessionStarted) {
     path: "/",
     expires: new Date(session.expires_at),
   });
+}
+
+async function browserHeaders() {
+  return { "User-Agent": (await headers()).get("user-agent") ?? "ChargeLink" };
 }
 
 export async function saveDriverLocation(latitude: number, longitude: number) {
@@ -47,6 +53,7 @@ export async function driverSignup(_: SignInState, form: FormData): Promise<Sign
   try {
     const session = await api<SessionStarted>("/api/v1/auth/driver/signup", {
       method: "POST",
+      headers: await browserHeaders(),
       body: JSON.stringify({ display_name: form.get("display_name"), email: form.get("email"), password }),
     });
     await storeSession(session);
@@ -61,6 +68,7 @@ export async function passwordSignIn(_: SignInState, form: FormData): Promise<Si
   try {
     session = await api<SessionStarted>("/api/v1/auth/password", {
       method: "POST",
+      headers: await browserHeaders(),
       body: JSON.stringify({
         role: form.get("role"),
         email: form.get("email"),
@@ -78,6 +86,7 @@ export async function demoOperatorSignup(_: SignInState, form: FormData): Promis
   try {
     const session = await api<SessionStarted>("/api/v1/auth/operator/signup", {
       method: "POST",
+      headers: await browserHeaders(),
       body: JSON.stringify({
         display_name: form.get("display_name"), company: form.get("company"),
         operator_type: form.get("operator_type"), email: form.get("email"), password: form.get("password"),
@@ -89,6 +98,42 @@ export async function demoOperatorSignup(_: SignInState, form: FormData): Promis
     return { error: signInError(error) };
   }
   redirect("/operator");
+}
+
+export async function accountSecurityAction(_: FormState, form: FormData): Promise<FormState> {
+  const session = await getSession();
+  if (!session) return { error: "Sign in again to manage account security." };
+  const action = form.get("action");
+  const path = `/${session.account.role}/profile`;
+  try {
+    if (action === "change-password") {
+      const password = form.get("new_password");
+      if (typeof password !== "string" || password !== form.get("confirm_password")) {
+        return { error: "The new passwords must match." };
+      }
+      const updated = await api<SessionStarted>("/api/v1/auth/password/change", {
+        method: "POST", body: JSON.stringify({ current_password: form.get("current_password"), new_password: password }),
+      }, session.token);
+      await storeSession(updated, false);
+      revalidatePath(path);
+      return { notice: "Password updated. Other sessions were signed out." };
+    }
+    if (action === "revoke-session") {
+      const id = String(form.get("session_id") ?? "");
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return { error: "Choose a valid session." };
+      await api(`/api/v1/auth/sessions/${id}`, { method: "DELETE" }, session.token);
+      revalidatePath(path);
+      return { notice: "Session signed out." };
+    }
+    if (action !== "revoke-all") return { error: "Choose a security action." };
+    await api("/api/v1/auth/sessions", { method: "DELETE" }, session.token);
+  } catch (error) {
+    return { error: signInError(error) };
+  }
+  const jar = await cookies();
+  jar.delete(sessionCookie);
+  jar.delete(driverLocationCookie);
+  redirect(`/?role=${session.account.role}`);
 }
 
 export async function signOut() {

@@ -225,7 +225,10 @@ erDiagram
 
     AUTH_SESSION {
         string token_hash PK
+        UUID public_id UK
         UUID account_id
+        string client_label
+        datetime created_at
         datetime expires_at
     }
 

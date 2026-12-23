@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
 from psycopg.types.json import Jsonb
 
 from app.auth import Driver, Operator, require_development
@@ -19,6 +19,7 @@ IST = ZoneInfo("Asia/Kolkata")
 HOUR = timedelta(hours=1)
 OCCUPIED_STATES = ("pending_payment", "confirmed", "completed")
 OPERATOR_BOOKING_PAGE_SIZE = 25
+DRIVER_BOOKING_PAGE_SIZE = 25
 BookingStatus = Literal["pending_payment", "expired", "confirmed", "completed", "cancelled"]
 SlotStatus = Literal["available", "held", "booked", "past"]
 OperatorSlotStatus = Literal[SlotStatus, "outside_operating_hours", "paused", "unavailable"]
@@ -142,6 +143,23 @@ class BookingHistoryFilters(BaseModel):
     def validate_dates(self) -> None:
         if self.from_date and self.to_date and self.from_date > self.to_date:
             raise HTTPException(422, "The end date must be on or after the start date.")
+
+
+class DriverHistoryFilters(BookingHistoryFilters):
+    q: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    sort: Literal["newest", "oldest"] = "newest"
+    cursor: str | None = Field(default=None, max_length=200)
+
+
+class DriverBookingPosition(BaseModel):
+    id: UUID
+    starts_at: AwareDatetime
+    created_at: AwareDatetime
+
+
+class DriverBookingPage(BaseModel):
+    bookings: list[BookingView]
+    next_cursor: str | None
 
 
 class OperatorHistoryFilters(BookingHistoryFilters):
@@ -505,6 +523,42 @@ def driver_booking(db: Connection, driver_id: UUID, booking_id: UUID, *, lock: b
     return row
 
 
+DRIVER_BOOKING_FILTERS = BOOKING_DATE_FILTER + """
+    AND (%s::text IS NULL OR CASE WHEN b.status = 'pending_payment' AND b.hold_expires_at <= %s
+        THEN 'expired' ELSE b.status END = %s)
+"""
+
+
+def driver_history_page(db: Connection, driver_id: UUID, filters: DriverHistoryFilters) -> DriverBookingPage:
+    filters.validate_dates()
+    position = None
+    if filters.cursor is not None:
+        try:
+            position = DriverBookingPosition.model_validate_json(filters.cursor)
+        except ValidationError as error:
+            raise HTTPException(422, "This booking history page link is invalid.") from error
+    now = datetime.now(UTC)
+    direction, comparison = ("DESC", "<") if filters.sort == "newest" else ("ASC", ">")
+    rows = db.execute(BOOKING_DETAILS + " WHERE b.driver_id = %s" + DRIVER_BOOKING_FILTERS + f"""
+        AND strpos(lower(concat_ws(' ', b.snapshot->>'station_name', b.snapshot->>'vehicle',
+            b.snapshot->>'vehicle_registration', b.id::text)), lower(%s)) > 0
+        AND (%s::timestamptz IS NULL OR (s.starts_at, b.created_at, b.id) {comparison} (%s, %s, %s))
+        ORDER BY s.starts_at {direction}, b.created_at {direction}, b.id {direction} LIMIT %s
+    """, (driver_id, filters.from_date, filters.to_date, filters.status, now, filters.status, filters.q,
+          position.starts_at if position else None, position.starts_at if position else None,
+          position.created_at if position else None, position.id if position else None,
+          DRIVER_BOOKING_PAGE_SIZE + 1)).fetchall()
+    visible = rows[:DRIVER_BOOKING_PAGE_SIZE]
+    next_cursor = (DriverBookingPosition.model_validate(visible[-1]).model_dump_json()
+                   if len(rows) > DRIVER_BOOKING_PAGE_SIZE else None)
+    return DriverBookingPage(bookings=[booking_view(row, now=now) for row in visible], next_cursor=next_cursor)
+
+
+@router.get("/driver/bookings/history")
+def driver_booking_history(driver: Driver, db: Db, filters: Annotated[DriverHistoryFilters, Query()]) -> DriverBookingPage:
+    return driver_history_page(db, driver["id"], filters)
+
+
 @router.get("/driver/bookings/{booking_id}")
 def get_booking(booking_id: UUID, driver: Driver, db: Db) -> DriverBookingDetail:
     booking = driver_booking(db, driver["id"], booking_id)
@@ -525,9 +579,7 @@ def get_booking(booking_id: UUID, driver: Driver, db: Db) -> DriverBookingDetail
 def get_driver_bookings(driver: Driver, db: Db, filters: Annotated[BookingHistoryFilters, Query()]) -> list[BookingView]:
     filters.validate_dates()
     now = datetime.now(UTC)
-    rows = db.execute(BOOKING_DETAILS + " WHERE b.driver_id = %s" + BOOKING_DATE_FILTER + """
-        AND (%s::text IS NULL OR CASE WHEN b.status = 'pending_payment' AND b.hold_expires_at <= %s
-            THEN 'expired' ELSE b.status END = %s)
+    rows = db.execute(BOOKING_DETAILS + " WHERE b.driver_id = %s" + DRIVER_BOOKING_FILTERS + """
         ORDER BY s.starts_at DESC, b.created_at DESC, b.id DESC LIMIT 100
     """, (driver["id"], filters.from_date, filters.to_date, filters.status, now, filters.status))
     return [booking_view(row, now=now) for row in rows]

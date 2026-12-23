@@ -22,6 +22,7 @@ from PIL import Image
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from app.auth import password_hash
 from app.database import connect
 from app.migrate import migrate
 from app.seed import demo_id, seed
@@ -55,8 +56,10 @@ def photo(slot, color):
 
 
 class ChargerBatchTests(unittest.TestCase):
-    def call(self, path, token=None, payload=None, expected=200, method=None, binary=False):
+    def call(self, path, token=None, payload=None, expected=200, method=None, binary=False, user_agent=None):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
+        if user_agent:
+            headers["User-Agent"] = user_agent
         if payload is not None:
             headers["Content-Type"] = "application/json"
         request = Request(self.url + path, headers=headers,
@@ -119,6 +122,8 @@ class ChargerBatchTests(unittest.TestCase):
                             self.check_manual_review_appeals()
                             self.check_withdrawal_review_history()
                             self.check_operator_booking_history()
+                            self.check_driver_booking_history()
+                            self.check_account_security()
                         finally:
                             server.terminate()
                             server.wait(timeout=15)
@@ -980,6 +985,196 @@ class ChargerBatchTests(unittest.TestCase):
         self.call(f"/operator/bookings/{foreign}", operator, expected=404)
         self.assertEqual(ids(self.call(path, other["token"])["past"]), [str(foreign)])
         self.assertEqual(len(self.call(f"/operator/bookings?station_id={station_id}", operator)), 100)
+
+    def check_driver_booking_history(self):
+        admin = self.call("/auth/password", payload={"role": "admin", "email": "admin@chargelink.test",
+                                                    "password": "admin-demo-only"})["token"]
+        operator = self.call("/auth/password", payload={"role": "operator", "email": "operator@chargelink.test",
+                                                       "password": "operator-demo-only"})["token"]
+        driver, other = [self.call("/auth/driver/signup", payload={"display_name": "History Driver",
+            "email": f"{name}@example.test", "password": "sample-driver-password"}, expected=201)
+            for name in ("driver-history", "other-history")]
+        token, driver_id = driver["token"], driver["account"]["id"]
+        other_id = other["account"]["id"]
+        path = "/driver/bookings/history"
+        admin_path = f"/admin/accounts/{driver_id}/history"
+        self.call(path, expected=401)
+        for forbidden in (admin, operator):
+            self.call(path, forbidden, expected=403)
+        for forbidden in (token, operator, other["token"]):
+            self.call(admin_path, forbidden, expected=403)
+        self.call(f"/admin/accounts/{demo_id('operator')}/history", admin, expected=404)
+        self.call(path + "?cursor=invalid", token, expected=422)
+        self.call(path + "?from_date=2025-07-03&to_date=2025-07-02", token, expected=422)
+        self.call(admin_path + "?booking_cursor=invalid", admin, expected=422)
+
+        station_id, first_bay, second_bay, other_bay = uuid4(), uuid4(), uuid4(), uuid4()
+        vehicle, other_vehicle = uuid4(), uuid4()
+        boundary = datetime(2025, 7, 2, 18, 29, tzinfo=UTC)
+        now = datetime.now(UTC)
+        snapshot = Jsonb({"station_name": "Driver history regression", "address": "Synthetic private address",
+            "public_location": "Synthetic area", "station_type": "private", "charger_type": "DC", "connector_type": "CCS2",
+            "power_kw": 30, "vehicle": "History EV", "vehicle_registration": "HISTORY-001", "latitude": 18.5, "longitude": 73.8})
+        records = []
+        with connect() as db:
+            db.execute("INSERT INTO stations (id, operator_id) VALUES (%s, %s)", (station_id, demo_id("operator")))
+            db.execute("INSERT INTO chargers (id, station_id) VALUES (%s, %s), (%s, %s), (%s, %s)",
+                       (first_bay, station_id, second_bay, station_id, other_bay, station_id))
+            for identity, vehicle_id in ((driver_id, vehicle), (other_id, other_vehicle)):
+                db.execute("""
+                    INSERT INTO vehicles (id, driver_id, make, model, registration_number, battery_kwh, connector_type)
+                    VALUES (%s, %s, 'History', 'EV', 'HISTORY-001', 40, 'CCS2')
+                """, (vehicle_id, identity))
+
+            def record(bay, starts, status, *, identity=driver_id, vehicle_id=vehicle, hold_until=None):
+                slot, booking = uuid4(), uuid4()
+                created = starts - timedelta(days=1)
+                db.execute("INSERT INTO booking_slots (id, charger_id, starts_at) VALUES (%s, %s, %s)", (slot, bay, starts))
+                db.execute("""
+                    INSERT INTO bookings (id, slot_id, driver_id, vehicle_id, request_id, status, amount_paise, commission_paise,
+                        hold_expires_at, confirmed_at, created_at, release_eligible_at, snapshot)
+                    VALUES (%s, %s, %s, %s, %s, %s, 40000, 4000, %s, %s, %s, %s, %s)
+                """, (booking, slot, identity, vehicle_id, uuid4(), status, hold_until or starts,
+                      None if status == "pending_payment" else created, created, starts + timedelta(hours=6), snapshot))
+                if identity == driver_id:
+                    records.append((starts, created, booking))
+                return booking
+
+            completed = [record(first_bay if index % 2 == 0 else second_bay, boundary + timedelta(minutes=index // 2),
+                                "completed") for index in range(103)]
+            expired = record(first_bay, boundary - timedelta(minutes=1), "pending_payment")
+            active_hold = record(first_bay, now + timedelta(days=1), "pending_payment", hold_until=now + timedelta(minutes=15))
+            foreign = record(other_bay, boundary, "completed", identity=other_id, vehicle_id=other_vehicle)
+            for booking in completed[:27]:
+                complaint = uuid4()
+                db.execute("""
+                    INSERT INTO complaints (id, booking_id, category, description, status) VALUES (%s, %s, 'charger_fault', 'Sample issue', 'resolved')
+                """, (complaint, booking))
+                db.execute("INSERT INTO complaint_events (id, complaint_id, actor_id, action) VALUES (%s, %s, %s, 'raised')",
+                           (uuid4(), complaint, driver_id))
+
+        def history(**filters):
+            return self.call(path + "?" + urlencode(filters), token)
+
+        def ids(page):
+            return [item["id"] for item in page["bookings"]]
+
+        for order, descending in (("newest", True), ("oldest", False)):
+            page = history(sort=order, q="HISTORY-001")
+            found = []
+            for _ in range(5):
+                found.extend(ids(page))
+                if page["next_cursor"] is None:
+                    break
+                page = history(sort=order, q="HISTORY-001", cursor=page["next_cursor"])
+            self.assertIsNone(page["next_cursor"])
+            self.assertEqual(found, [str(booking) for _, _, booking in sorted(records, reverse=descending)])
+            self.assertNotIn(str(foreign), found)
+        self.assertEqual(ids(history(q=str(completed[0]))), [str(completed[0])])
+        self.assertEqual(len(history(status="completed", from_date="2025-07-02", to_date="2025-07-02")["bookings"]), 2)
+        expired_page = history(status="expired")
+        self.assertEqual(ids(expired_page), [str(expired)])
+        self.assertEqual(expired_page["bookings"][0]["station_location"], "Synthetic area")
+        self.assertIsNone(expired_page["bookings"][0]["latitude"])
+        self.assertEqual(ids(history(status="pending_payment")), [str(active_hold)])
+        self.assertEqual(ids(self.call(path, other["token"])), [str(foreign)])
+        self.assertEqual(len(self.call("/driver/bookings", token)), 100)
+
+        first = self.call(admin_path, admin)
+        self.assertEqual(ids(first["bookings"]), ids(history()))
+        self.assertEqual(len(first["payments"]["entries"]), 25)
+        self.assertEqual(len(first["complaints"]), 25)
+        self.assertEqual(first["next_complaint_offset"], 25)
+        second = self.call(admin_path + "?" + urlencode({"booking_cursor": first["bookings"]["next_cursor"],
+            "payment_cursor": first["payments"]["older_cursor"], "complaint_offset": first["next_complaint_offset"]}), admin)
+        self.assertFalse(set(ids(first["bookings"])) & set(ids(second["bookings"])))
+        self.assertEqual(len(second["complaints"]), 2)
+        self.assertIsNone(second["next_complaint_offset"])
+        self.assertTrue(all(len(row["events"]) == 1 for row in second["complaints"]))
+        booking_only = self.call(admin_path + "?" + urlencode({"booking_cursor": first["bookings"]["next_cursor"]}), admin)
+        self.assertEqual(booking_only["payments"], first["payments"])
+        self.assertEqual(booking_only["complaints"], first["complaints"])
+        detail = self.call(f"/admin/accounts/{driver_id}?include_history=false", admin)
+        self.assertEqual(detail["booking_count"], len(records))
+        self.assertNotIn("bookings", detail)
+        self.assertEqual(len(self.call(f"/admin/accounts/{driver_id}", admin)["bookings"]), 100)
+
+    def check_account_security(self):
+        old_password, new_password = "sample-security-password", "updated-security-password"
+        user_agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0 Safari/537.36"
+        base = "/auth/security"
+        self.call(base, expected=401)
+        shared = {}
+        for role in ("driver", "operator", "admin"):
+            session = self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                            "password": f"{role}-demo-only"})
+            token = session["token"]
+            shared[role] = token
+            self.assertFalse(self.call(base, token)["can_change_password"])
+            self.call("/auth/password/change", token, {"current_password": f"{role}-demo-only", "new_password": new_password}, expected=409)
+
+        self.call("/auth/driver/signup", payload={"display_name": "Security Driver", "email": "security-driver@example.test",
+                                                 "password": old_password}, expected=201)
+        self.call("/auth/operator/signup", payload={"display_name": "Security Operator", "company": "Security test",
+                  "operator_type": "authorized", "email": "security-operator@example.test", "password": old_password}, expected=201)
+        with connect() as db:
+            db.execute("""
+                INSERT INTO accounts (id, role, display_name, email, password_hash)
+                VALUES (%s, 'admin', 'Security Admin', 'security-admin@example.test', %s)
+            """, (uuid4(), password_hash.hash(old_password)))
+
+        def login(role, password=old_password, expected=200):
+            return self.call("/auth/password", payload={"role": role, "email": f"security-{role}@example.test",
+                                                       "password": password}, expected=expected, user_agent=user_agent)
+
+        foreign_session = next(item for item in self.call(base, shared["admin"])["sessions"] if item["current"])["id"]
+        for role in ("driver", "operator", "admin"):
+            first, second = login(role), login(role)
+            token, other_token = first["token"], second["token"]
+            security = self.call(base, token)
+            self.assertTrue(security["can_change_password"])
+            self.assertIsNotNone(security["last_signed_in_at"])
+            self.assertNotIn("token_hash", json.dumps(security))
+            current = next(item for item in security["sessions"] if item["current"])
+            other_id = next(item for item in self.call(base, other_token)["sessions"] if item["current"])["id"]
+            self.assertEqual(current["client_label"], "Chrome on macOS")
+            self.call(f"/auth/sessions/{foreign_session}", token, method="DELETE", expected=404)
+            self.call(f"/auth/sessions/{current['id']}", token, method="DELETE", expected=409)
+            self.call(f"/auth/sessions/{other_id}", token, method="DELETE", expected=204)
+            self.call("/me", other_token, expected=401)
+            another = login(role)["token"]
+
+            self.call("/auth/password/change", token, {"current_password": "incorrect", "new_password": new_password}, expected=422)
+            self.call("/auth/password/change", token, {"current_password": old_password, "new_password": "short"}, expected=422)
+            self.call("/auth/password/change", token, {"current_password": old_password, "new_password": old_password}, expected=422)
+            self.call("/me", token)
+            changed = self.call("/auth/password/change", token, {"current_password": old_password, "new_password": new_password})
+            self.call("/me", token, expected=401)
+            self.call("/me", another, expected=401)
+            login(role, expected=401)
+            replacement = changed["token"]
+            rotated_security = self.call(base, replacement)
+            self.assertEqual(len(rotated_security["sessions"]), 1)
+            self.assertIsNotNone(rotated_security["password_changed_at"])
+            self.assertEqual(rotated_security["sessions"][0]["client_label"], "Chrome on macOS")
+            second_new = login(role, password=new_password)["token"]
+            self.call("/auth/sessions", replacement, method="DELETE", expected=204)
+            self.call("/me", replacement, expected=401)
+            self.call("/me", second_new, expected=401)
+            with connect() as db:
+                saved = db.execute("SELECT password_hash FROM accounts WHERE id = %s", (first["account"]["id"],)).fetchone()
+                self.assertTrue(password_hash.verify(new_password, saved["password_hash"]))
+                events = db.execute("SELECT action, reason, data FROM audit_log WHERE actor_id = %s", (first["account"]["id"],)).fetchall()
+                self.assertTrue({"account_password_changed", "account_session_revoked", "account_sessions_revoked"} <= {row["action"] for row in events})
+                self.assertNotIn(new_password, str(events))
+                self.assertNotIn(old_password, str(events))
+        for role, token in shared.items():
+            self.call("/me", token)
+        self.call("/auth/session", shared["admin"], method="DELETE", expected=204)
+        self.call("/me", shared["admin"], expected=401)
+        with connect() as db:
+            self.assertIsNotNone(db.execute("SELECT 1 FROM audit_log WHERE action = 'account_signed_out' AND actor_id = %s",
+                                           (demo_id("admin"),)).fetchone())
 
 
 if __name__ == "__main__":

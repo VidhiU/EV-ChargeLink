@@ -26,7 +26,7 @@ export default async function OperatorDocumentsPage() {
     </section>
     {policy.allowed_documents.map((type) => {
       const document = current.find((row) => row.document_type === type);
-      return <section className="surface roomy stack-list" key={type}>
+      return <section className="surface roomy stack-list" key={type} id={`document-${type}`}>
         {document ? <ProfileDocumentResult document={document} /> : <div className="card-heading">
           <h2>{documentLabel(type)}</h2><span className="badge subtle">{required.has(type) ? "Required" : "Optional"}</span>
         </div>}
