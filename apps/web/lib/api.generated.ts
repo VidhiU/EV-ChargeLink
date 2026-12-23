@@ -644,7 +644,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Withdrawal Review */
+        get: operations["withdrawal_review_api_v1_admin_withdrawals__request_id__get"];
         put?: never;
         /** Decide Withdrawal */
         post: operations["decide_withdrawal_api_v1_admin_withdrawals__request_id__post"];
@@ -774,6 +775,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/withdrawals/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Operator Withdrawal History */
+        get: operations["operator_withdrawal_history_api_v1_operator_withdrawals_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/withdrawals/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Withdrawal History */
+        get: operations["admin_withdrawal_history_api_v1_admin_withdrawals_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/audit/history": {
         parameters: {
             query?: never;
@@ -785,6 +820,41 @@ export interface paths {
         get: operations["audit_history_api_v1_admin_audit_history_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/appeals/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Appeal Queue */
+        get: operations["appeal_queue_api_v1_admin_appeals_queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/appeals/{appeal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Appeal Detail */
+        get: operations["appeal_detail_api_v1_admin_appeals__appeal_id__get"];
+        put?: never;
+        /** Decide Appeal */
+        post: operations["decide_appeal_api_v1_admin_appeals__appeal_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1489,23 +1559,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/appeals/{appeal_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Decide Appeal */
-        post: operations["decide_appeal_api_v1_admin_appeals__appeal_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/approvals/{target}/{revision_id}/revoke": {
         parameters: {
             query?: never;
@@ -1517,6 +1570,57 @@ export interface paths {
         put?: never;
         /** Revoke Approval */
         post: operations["revoke_approval_api_v1_admin_approvals__target___revision_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/verification/samples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verification Samples */
+        get: operations["verification_samples_api_v1_admin_verification_samples_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/verification/samples/{sample_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verification Sample */
+        get: operations["verification_sample_api_v1_admin_verification_samples__sample_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/verification/samples/{sample_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Verification Sample */
+        post: operations["review_verification_sample_api_v1_admin_verification_samples__sample_id__review_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1643,6 +1747,13 @@ export interface components {
             /** Recent Decisions */
             recent_decisions: components["schemas"]["ApprovalSummary"][];
         };
+        /** AdminWithdrawalPage */
+        AdminWithdrawalPage: {
+            /** Withdrawals */
+            withdrawals: components["schemas"]["AdminWithdrawalRecord"][];
+            /** Older Cursor */
+            older_cursor: string | null;
+        };
         /** AdminWithdrawalRecord */
         AdminWithdrawalRecord: {
             /**
@@ -1699,6 +1810,113 @@ export interface components {
         AppealInput: {
             /** Reason */
             reason: string;
+        };
+        /** AppealQueueItem */
+        AppealQueueItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /** Name */
+            name: string;
+            /** Operator Name */
+            operator_name: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "station" | "charger";
+        };
+        /** AppealQueuePage */
+        AppealQueuePage: {
+            /** Entries */
+            entries: components["schemas"]["AppealQueueItem"][];
+            /** Older Cursor */
+            older_cursor: string | null;
+        };
+        /** AppealReviewDetail */
+        AppealReviewDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /** Name */
+            name: string;
+            /** Operator Name */
+            operator_name: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "station" | "charger";
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+            /**
+             * Rejected At
+             * Format: date-time
+             */
+            rejected_at: string;
+            /** Rejection Reason */
+            rejection_reason: string;
+            /**
+             * Rejection Source
+             * @enum {string}
+             */
+            rejection_source: "admin" | "ai";
+            /** Rejector Name */
+            rejector_name: string | null;
+            /** Appeal Reason */
+            appeal_reason: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "approved" | "rejected";
+            /** Decision Reason */
+            decision_reason: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Reviewer Name */
+            reviewer_name: string | null;
+            /** Details */
+            details: {
+                [key: string]: string;
+            };
+            /** Verification Outcome */
+            verification_outcome: string | null;
+            /** Model Version */
+            model_version: string | null;
+            /** Confidence */
+            confidence: number | null;
+            /** Risk */
+            risk: string | null;
+            /** Findings */
+            findings: string[];
+            /** Documents */
+            documents: components["schemas"]["EvidenceFile"][];
+            /** Operator Documents */
+            operator_documents: components["schemas"]["EvidenceFile"][];
+            /** Required Documents */
+            required_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
+            /** Checks */
+            checks: components["schemas"]["EvidenceCheck"][];
+            /** Photos */
+            photos: components["schemas"]["GalleryPhoto"][];
         };
         /** ApprovalSummary */
         ApprovalSummary: {
@@ -2947,6 +3165,13 @@ export interface components {
             /** Reviews */
             reviews: components["schemas"]["StationReview"][];
         };
+        /** OperatorWithdrawalPage */
+        OperatorWithdrawalPage: {
+            /** Withdrawals */
+            withdrawals: components["schemas"]["WithdrawalRecord"][];
+            /** Older Cursor */
+            older_cursor: string | null;
+        };
         /** PasswordLogin */
         PasswordLogin: {
             /**
@@ -3210,6 +3435,16 @@ export interface components {
             filename: string;
             /** Base64 */
             base64: string;
+        };
+        /** SampleReviewInput */
+        SampleReviewInput: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "reviewed" | "revoked";
+            /** Reason */
+            reason: string;
         };
         /** SessionStarted */
         SessionStarted: {
@@ -3590,6 +3825,97 @@ export interface components {
             /** Required Private Documents */
             required_private_documents?: ("identity_proof" | "property_permission" | "utility_bill")[];
         };
+        /** VerificationSample */
+        VerificationSample: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "station" | "charger";
+            /** Name */
+            name: string;
+            /** Operator Name */
+            operator_name: string;
+            /** Audit Outcome */
+            audit_outcome: ("reviewed" | "revoked") | null;
+        };
+        /** VerificationSampleDetail */
+        VerificationSampleDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "station" | "charger";
+            /** Name */
+            name: string;
+            /** Operator Name */
+            operator_name: string;
+            /** Audit Outcome */
+            audit_outcome: ("reviewed" | "revoked") | null;
+            /** Can Revoke */
+            can_revoke: boolean;
+            /** Model Version */
+            model_version: string;
+            /** Confidence */
+            confidence: number | null;
+            /** Risk */
+            risk: string | null;
+            /** Findings */
+            findings: string[];
+            /** Checks */
+            checks: components["schemas"]["EvidenceCheck"][];
+            /** Required Documents */
+            required_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
+            /** Documents */
+            documents: components["schemas"]["EvidenceFile"][];
+            /** Operator Documents */
+            operator_documents: components["schemas"]["EvidenceFile"][];
+            /** Photos */
+            photos: components["schemas"]["GalleryPhoto"][];
+            /** Reviewer Name */
+            reviewer_name: string | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /** Audit Reason */
+            audit_reason: string | null;
+        };
+        /** VerificationSamplePage */
+        VerificationSamplePage: {
+            /** Samples */
+            samples: components["schemas"]["VerificationSample"][];
+            /** Older Cursor */
+            older_cursor: string | null;
+        };
         /** WalletSummary */
         WalletSummary: {
             /** Pending Paise */
@@ -3668,6 +3994,16 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** WithdrawalReviewDetail */
+        WithdrawalReviewDetail: {
+            withdrawal: components["schemas"]["AdminWithdrawalRecord"];
+            /** Reviewer Name */
+            reviewer_name: string | null;
+            /** Earlier Requests */
+            earlier_requests: components["schemas"]["WithdrawalRecord"][];
+            /** Older Cursor */
+            older_cursor: string | null;
         };
     };
     responses: never;
@@ -4861,7 +5197,9 @@ export interface operations {
     };
     wallet_api_v1_operator_wallet_get: {
         parameters: {
-            query?: never;
+            query?: {
+                withdrawal_limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4875,6 +5213,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WalletSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4930,6 +5277,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminWithdrawalRecord"][];
+                };
+            };
+        };
+    };
+    withdrawal_review_api_v1_admin_withdrawals__request_id__get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithdrawalReviewDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5202,6 +5582,71 @@ export interface operations {
             };
         };
     };
+    operator_withdrawal_history_api_v1_operator_withdrawals_history_get: {
+        parameters: {
+            query?: {
+                status?: ("requested" | "paid" | "rejected") | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorWithdrawalPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_withdrawal_history_api_v1_admin_withdrawals_history_get: {
+        parameters: {
+            query?: {
+                status?: ("requested" | "paid" | "rejected") | null;
+                cursor?: string | null;
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminWithdrawalPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     audit_history_api_v1_admin_audit_history_get: {
         parameters: {
             query?: {
@@ -5226,6 +5671,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AuditHistoryPage"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    appeal_queue_api_v1_admin_appeals_queue_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppealQueuePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    appeal_detail_api_v1_admin_appeals__appeal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appeal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppealReviewDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_appeal_api_v1_admin_appeals__appeal_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appeal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppealDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -6991,18 +7532,19 @@ export interface operations {
             };
         };
     };
-    decide_appeal_api_v1_admin_appeals__appeal_id__post: {
+    revoke_approval_api_v1_admin_approvals__target___revision_id__revoke_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                appeal_id: string;
+                target: "station" | "charger";
+                revision_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AppealDecision"];
+                "application/json": components["schemas"]["AppealInput"];
             };
         };
         responses: {
@@ -7024,19 +7566,81 @@ export interface operations {
             };
         };
     };
-    revoke_approval_api_v1_admin_approvals__target___revision_id__revoke_post: {
+    verification_samples_api_v1_admin_verification_samples_get: {
+        parameters: {
+            query?: {
+                status?: "pending" | "completed";
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationSamplePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verification_sample_api_v1_admin_verification_samples__sample_id__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                target: "station" | "charger";
-                revision_id: string;
+                sample_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationSampleDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_verification_sample_api_v1_admin_verification_samples__sample_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sample_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AppealInput"];
+                "application/json": components["schemas"]["SampleReviewInput"];
             };
         };
         responses: {

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { istDate, istTime, titleCase } from "@/lib/booking-ui";
 import type { Identity, Role, Schema } from "@/lib/contracts";
-import { adminTool, complaintTool, operatorTool } from "./operations-actions";
+import { complaintTool, operatorTool } from "./operations-actions";
 import { WorkflowForm } from "./workflow-form";
 import { WorkspaceHeader } from "./workspace-header";
 
@@ -82,12 +82,9 @@ export function AppealCards({ rows, admin }: { rows: Appeal[]; admin?: boolean }
     <div className="card-heading"><h2>{row.name}</h2><Status status={row.appeal_status ?? "rejected"} /></div>
     <p>{row.reason}</p>{row.appeal_reason && <p>Appeal: {row.appeal_reason}</p>}
     {row.decision_reason && <p>Decision: {row.decision_reason}</p>}
-    {admin && row.appeal_status === "requested" && row.appeal_id && <WorkflowForm action={adminTool}>
-      <input type="hidden" name="action" value="appeal" /><input type="hidden" name="id" value={row.appeal_id} />
-      <label className="field-label">Final decision reason<input className="field" name="reason" required maxLength={600} /></label>
-      <div className="inline-form"><button className="green-button" name="decision" value="approved">Approve appeal</button>
-        <button className="outline-button" name="decision" value="rejected">Reject appeal</button></div>
-    </WorkflowForm>}
+    {admin && row.appeal_id && <Link className="outline-button" href={`/admin/reviews/appeals/${row.appeal_id}`}>
+      {row.appeal_status === "requested" ? "Review appeal" : "View appeal"}
+    </Link>}
     {!admin && !row.appeal_status && row.current_status === "rejected" && <WorkflowForm action={operatorTool}>
       <input type="hidden" name="action" value="appeal" /><input type="hidden" name="id" value={row.id} />
       <label className="field-label">Appeal reason<input className="field" name="reason" required maxLength={600} /></label>

@@ -28,6 +28,9 @@ ChargeLink is a three-role EV charging reservation app. The local stack is a Nex
 | Complaint and cancellation history | [operations.py](../apps/api/app/operations.py), [complaint history](../apps/web/app/complaint-history.tsx), [payment ledger](../apps/web/app/payment-ledger.tsx) |
 | Worker and event helpers | [worker.py](../apps/api/app/worker.py), [events.py](../apps/api/app/events.py) |
 | Admin audit history | [audit_history.py](../apps/api/app/audit_history.py), [audit log page](../apps/web/app/admin/audit-history.tsx) |
+| Sampled approval reviews | [verification_audits.py](../apps/api/app/verification_audits.py), [sampled approvals](../apps/web/app/admin/verification/samples) |
+| Listing appeal reviews | [appeal_review.py](../apps/api/app/appeal_review.py), [Manual Review Queue](../apps/web/app/admin/reviews) |
+| Withdrawal history and review | [withdrawal_history.py](../apps/api/app/withdrawal_history.py), [withdrawal history](../apps/web/app/withdrawal-history.tsx) |
 | Infrastructure | [Compose](../compose.yaml), [raw SQL migrations](../apps/api/migrations), [migration runner](../apps/api/app/migrate.py) |
 
 ## Database and API changes
@@ -53,6 +56,9 @@ Use psycopg 3 with bound values such as `db.execute("SELECT id FROM stations WHE
 | `0015_station_revision_drafts.sql` | Stores private station change drafts with the base station revision and the submitted revision ID for retries. |
 | `0016_charger_revision_drafts.sql` | Stores private drafts for edits to individual chargers, including the base revision and the submitted revision ID for retries. |
 | `0017_audit_history_order.sql` | Replaces the audit timestamp index with a timestamp and ID index for chronological paging. |
+| `0018_sampled_approval_audits.sql` | Stores one admin review per completed sampled verification and indexes the sample queue. |
+| `0019_pending_appeals_order.sql` | Indexes requested appeals for chronological paging in the Manual Review Queue. |
+| `0020_withdrawal_history_order.sql` | Indexes withdrawal history by operator and by request time and ID. |
 
 Create the next numbered migration for new schema work. Preserve active bookings and apply status changes to historical references through snapshots or archives. Run the migration and regenerate the TypeScript schema before testing dependent pages:
 
@@ -70,8 +76,11 @@ docker compose up -d --build --wait
 - Checkout holds one one-hour slot beginning on the hour in IST. PostgreSQL locks the canonical charger and start slot, and a partial unique index prevents simultaneous active reservations. Expiry releases the slot and preserves the previous hold. Store price, commission, deadline, vehicle, station, and charger details at booking time.
 - Store money in paise. Confirmation requires a captured test payment. A cancelled booking or accepted complaint creates one full simulated refund. Open complaints and a live appeal window block escrow release. A requested withdrawal reserves its amount immediately.
 - Operator payout preferences are demo-only. Capture the selected destination on the withdrawal row while checking the balance under the profile lock. Later profile changes apply to future requests. The payment ledger uses each booking's original gross amount and commission with the current held, released or refunded state. Whole-platform financial totals come from the database across every payment, independently of ledger pagination.
+- The withdrawal history routes page by request time and ID. Operator history is scoped to the signed-in account. Admin review details use the request's point in history as a fixed upper bound for that operator's earlier requests and reuse the existing simulated payout decision endpoint. The wallet previews five requests through the optional `withdrawal_limit` parameter. Older callers keep the existing default.
 - Complaint decisions remain with people. The development verifier processes explicit synthetic fixtures. The first station and duplicates go to manual review. Approval revocations and appeal decisions require a reason and produce audit entries.
 - `GET /api/v1/admin/audit/history` filters append-only events by source, target, search and inclusive IST dates. It pages by timestamp and ID so new entries do not shift older pages. Verifier events show the outcome, reason, model, confidence, risk and findings captured at the time. Earlier entries display the details they originally recorded. The legacy audit list remains available to existing callers.
+- The worker links each sampled automatic approval notification to its audit detail. `/api/v1/admin/verification/samples` lists pending and completed reviews, and the detail reads the original revision and captured evidence versions. A review inserts one audit result and appends an event to that revision's audit trail. Revoking a live approval during the audit uses the same transaction as suspension, cancellation, simulated refunds and notifications.
+- `GET /api/v1/admin/appeals/queue` pages requested appeals. The appeal detail joins the original rejection and uses the same captured evidence loader as submission review. New appeal notifications link directly to the review page. Approval checks the latest rejected revision under the listing lock, and the decision, publication, audit events and notifications commit together.
 - `operator_documents.is_current` selects the active profile document per type. Replacing a document leaves the old bytes and ID intact. `verification_operator_documents` captures exactly which versions a verification used, while `listing_verifications.rules_snapshot` freezes the requirements and decision thresholds. Missing requirements or cross-operator duplicate evidence always go to manual review. New policy settings and replacement files apply only to future submissions. `listing_verifications.checks` stores document-level outcomes and reasons.
 - Validate actor role and ownership in FastAPI. Private sites expose an approximate area and location before confirmation. Operators receive first names and masked driver numbers. Attached files have authenticated download routes.
 

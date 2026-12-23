@@ -503,12 +503,12 @@ def download_proof(proof_id: UUID, account: CurrentAccount, db: Db) -> Response:
 
 @router.post("/admin/reviews/{target}/{revision_id}", status_code=204)
 def decide_review(target: TARGET, revision_id: UUID, payload: ReviewDecisionInput, admin: Admin, db: Db) -> None:
-    apply_listing_decision(db, target, revision_id, payload, admin["id"])
+    apply_listing_decision(db, target, revision_id, payload.action, payload.reason, admin["id"])
     db.commit()
 
 
 def apply_listing_decision(
-    db: Connection, target: TARGET, revision_id: UUID, payload: ReviewDecisionInput,
+    db: Connection, target: TARGET, revision_id: UUID, action: Literal["approve", "reject", "start_review"], reason: str,
     admin_id: UUID | None, *, appeal: bool = False, verification: dict | None = None,
 ) -> None:
     parent, revisions, parent_column = revision_tables(target)
@@ -524,13 +524,16 @@ def apply_listing_decision(
         SELECT 1 FROM listing_verifications WHERE {} = %s AND outcome = 'pending'
     """).format(verification_fk), (revision_id,)).fetchone():
         raise HTTPException(409, "Wait for the verification worker to finish.")
-    if revision["approval_status"] not in REVIEW_STATES and not (appeal and revision["approval_status"] == "rejected"):
+    if appeal and latest_revision_id(db, target, listing["id"]) != revision_id:
+        raise HTTPException(409, "This appeal refers to an older submission.")
+    eligible_states = ("rejected",) if appeal else REVIEW_STATES
+    if revision["approval_status"] not in eligible_states:
         raise HTTPException(409, "This submission has already been decided.")
-    if payload.action == "start_review":
+    if action == "start_review":
         db.execute(sql.SQL("UPDATE {} SET approval_status = 'under_review' WHERE id = %s").format(revisions), (revision_id,))
         audit(db, "listing_review_started", revision_id, admin_id)
     else:
-        approved = payload.action == "approve"
+        approved = action == "approve"
         decision = "approved" if approved else "rejected"
         if approved:
             db.execute(sql.SQL("UPDATE {} SET is_published = false WHERE {} = %s AND is_published")
@@ -553,12 +556,12 @@ def apply_listing_decision(
             INSERT INTO approval_decisions (id, station_revision_id, charger_revision_id, actor_type, admin_id, decision, reason)
             VALUES (%s, %s, %s, %s, %s, %s, %s)
         """, (uuid4(), revision_id if target == "station" else None, revision_id if target == "charger" else None,
-              "admin" if admin_id else "ai", admin_id, decision, payload.reason or "Approved after manual review."))
+              "admin" if admin_id else "ai", admin_id, decision, reason or "Approved after manual review."))
         station_id = listing["id"] if target == "station" else db.execute(
             "SELECT station_id FROM chargers WHERE id = %s", (listing["id"],)
         ).fetchone()["station_id"]
         owner = db.execute("SELECT operator_id FROM stations WHERE id = %s", (station_id,)).fetchone()
         notify(db, owner["operator_id"], f"listing:{revision_id}:{decision}",
-               f"Your {target} submission was {decision}. {payload.reason}".strip(), f"/operator/stations/{station_id}")
-        audit(db, f"listing_{decision}", revision_id, admin_id, payload.reason,
+               f"Your {target} submission was {decision}. {reason}".strip(), f"/operator/stations/{station_id}")
+        audit(db, f"listing_{decision}", revision_id, admin_id, reason,
               verification, automated=admin_id is None)

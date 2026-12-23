@@ -57,6 +57,12 @@ Download booking payments as CSV from **Wallet & payouts** as an operator or **P
 
 Admins can search the **Audit Log** by action, actor, reason or reference and filter by source and IST date. Open **View audit trail** on a verification run to see related events and their recorded model, confidence, risk and findings.
 
+Under **Verification → Sampled approvals**, admins can review evidence captured for an automatic approval, record their findings, or revoke the approval. Completed reviews keep the reviewer, date and reason. Revocation follows the usual cancellation and simulated refund rules.
+
+Open **Review Queue → Appeals** to review operator appeals. Each appeal shows the original rejection, the exact station or charger revision, and the evidence versions captured at submission. The final decision stays available in **Appeal history**.
+
+Operators can open **View withdrawal history** from **Wallet & payouts** to browse every request by status. In **Withdrawals**, admins can search for a request and review its saved balance and payout destination alongside earlier requests from the same operator.
+
 Use **Driver gallery photos** during station setup or when submitting station changes. Pick up to four still JPEG, PNG or WebP images. The form accepts files up to 2 MB each and 8 MB in total including private proof samples. The admin previews proposed images in **Review Queue** and approves the station revision. Drivers then see the approved cover in discovery and can switch between photos on the station page. The original published gallery stays visible during review. Use synthetic gallery images in development.
 
 The driver map shows a station's average rating and a heart for saving or removing a favorite. Switching the selected vehicle immediately updates the compatible charger results. The station booking page also shows rated power guidance when the vehicle's charging limit is known.

@@ -15,7 +15,7 @@ from app.bookings import IST
 from app.database import Connection, Db, Row
 from app.evidence import COMPANY_DOCUMENTS, DOCUMENT_LABELS, HOST_DOCUMENTS, CompanyDocument, EvidenceCheck, HostDocument
 from app.events import audit, notify, notify_admins
-from app.listings import ReviewDecisionInput, TARGET, apply_listing_decision
+from app.listings import TARGET, apply_listing_decision
 from app.operations import BOOKING_OWNER, Remark, cancel_booking
 from app.schemas import VerificationActivity, VerificationError, VerificationOverview
 
@@ -169,7 +169,7 @@ def run_verification(db: Connection) -> None:
     if decision:
         try:
             apply_listing_decision(db, "station" if item["station_revision_id"] else "charger", item["revision_id"],
-                                   ReviewDecisionInput(action=decision, reason=note), None, verification=extra)
+                                   decision, note, None, verification=extra)
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
@@ -179,7 +179,8 @@ def run_verification(db: Connection) -> None:
             db.execute("UPDATE listing_verifications SET sampled = false WHERE id = %s", (item["id"],))
     audit(db, "verification_finished", item["revision_id"], reason=note, data=extra, automated=True)
     if sampled:
-        notify_admins(db, f"verification:sample:{item['id']}", "A synthetic automatic approval was sampled.", "/admin/verification")
+        notify_admins(db, f"verification:sample:{item['id']}", "An automatic approval is ready for audit.",
+                      f"/admin/verification/samples/{item['id']}")
     if not decision:
         notify_admins(db, f"verification:manual:{item['id']}", "A listing is ready for manual review.", "/admin/reviews")
         notify(db, item["operator_id"], f"verification:manual:{item['id']}", "Your listing has been sent for manual review.",
@@ -265,17 +266,20 @@ def update_verification_settings(payload: VerificationRules, admin: Admin, db: D
     return updated
 
 
+REJECTION_SOURCE = """
+    FROM approval_decisions d LEFT JOIN station_revisions sr ON sr.id=d.station_revision_id
+    LEFT JOIN charger_revisions cr ON cr.id=d.charger_revision_id LEFT JOIN chargers c ON c.id=cr.charger_id
+    JOIN stations t ON t.id=coalesce(sr.station_id,c.station_id)
+    LEFT JOIN listing_appeals a ON a.decision_id=d.id
+"""
+
 REJECTIONS = """
     SELECT d.id, d.reason, d.created_at, d.station_revision_id, d.charger_revision_id,
            coalesce(sr.name, concat(cr.connector_type,' charger')) AS name,
            coalesce(sr.approval_status, cr.approval_status) AS current_status, t.operator_id,
            t.id AS station_id, c.id AS charger_id, a.status AS appeal_status, a.id AS appeal_id,
            a.reason AS appeal_reason, a.decision_reason
-    FROM approval_decisions d LEFT JOIN station_revisions sr ON sr.id=d.station_revision_id
-    LEFT JOIN charger_revisions cr ON cr.id=d.charger_revision_id LEFT JOIN chargers c ON c.id=cr.charger_id
-    JOIN stations t ON t.id=coalesce(sr.station_id,c.station_id)
-    LEFT JOIN listing_appeals a ON a.decision_id=d.id WHERE d.decision='rejected'
-"""
+""" + REJECTION_SOURCE + " WHERE d.decision='rejected'"
 
 LATEST_REJECTION = """
     AND NOT EXISTS (SELECT 1 FROM approval_decisions recent WHERE recent.decision = 'rejected'
@@ -315,7 +319,7 @@ def request_appeal(decision_id: UUID, payload: AppealInput, operator: Operator, 
     if not row:
         raise HTTPException(409, "This rejection already has an appeal.")
     audit(db, "listing_appeal_requested", appeal, operator["id"], payload.reason)
-    notify_admins(db, f"appeal:{appeal}", "An operator requested a manual appeal.", "/admin/appeals")
+    notify_admins(db, f"appeal:{appeal}", "An operator requested a manual appeal.", f"/admin/reviews/appeals/{appeal}")
     db.commit()
     return {"id": str(appeal)}
 
@@ -330,16 +334,16 @@ def decide_appeal(appeal_id: UUID, payload: AppealDecision, admin: Admin, db: Db
     row = db.execute(REJECTIONS + " AND a.id=%s", (appeal_id,)).fetchone()
     if not row or row["appeal_status"] != "requested":
         raise HTTPException(409, "This appeal is unavailable or has already been decided.")
+    if payload.decision == "approved":
+        target = "station" if row["station_revision_id"] else "charger"
+        apply_listing_decision(db, target, row["station_revision_id"] or row["charger_revision_id"],
+                               "approve", payload.reason, admin["id"], appeal=True)
     changed = db.execute("""
         UPDATE listing_appeals SET status=%s, decision_reason=%s, reviewer_id=%s, decided_at=now()
         WHERE id=%s AND status='requested' RETURNING id
     """, (payload.decision, payload.reason, admin["id"], appeal_id)).fetchone()
     if not changed:
         raise HTTPException(409, "This appeal has already been decided.")
-    if payload.decision == "approved":
-        target = "station" if row["station_revision_id"] else "charger"
-        apply_listing_decision(db, target, row["station_revision_id"] or row["charger_revision_id"],
-                               ReviewDecisionInput(action="approve", reason=payload.reason), admin["id"], appeal=True)
     audit(db, f"listing_appeal_{payload.decision}", appeal_id, admin["id"], payload.reason)
     notify(db, row["operator_id"], f"appeal:{appeal_id}:{payload.decision}",
            f"Your listing appeal was {payload.decision}. {payload.reason}", "/operator/appeals")
@@ -348,6 +352,11 @@ def decide_appeal(appeal_id: UUID, payload: AppealDecision, admin: Admin, db: Db
 
 @router.post("/admin/approvals/{target}/{revision_id}/revoke", status_code=204)
 def revoke_approval(target: TARGET, revision_id: UUID, payload: AppealInput, admin: Admin, db: Db) -> None:
+    revoke_published_approval(db, target, revision_id, admin["id"], payload.reason)
+    db.commit()
+
+
+def revoke_published_approval(db: Connection, target: TARGET, revision_id: UUID, admin_id: UUID, reason: str) -> None:
     if target == "station":
         row = db.execute("""
             SELECT s.id AS listing_id, s.id AS station_id, s.operator_id FROM stations s
@@ -362,6 +371,11 @@ def revoke_approval(target: TARGET, revision_id: UUID, payload: AppealInput, adm
         """, (revision_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Published approval not found.")
+    publication = ("SELECT is_published FROM station_revisions WHERE id = %s" if target == "station"
+                   else "SELECT is_published FROM charger_revisions WHERE id = %s")
+    # A concurrent decision may have changed the revision while we waited for the listing lock.
+    if not db.execute(publication, (revision_id,)).fetchone()["is_published"]:
+        raise HTTPException(404, "Published approval not found.")
     if target == "station":
         db.execute("UPDATE stations SET availability_status='suspended' WHERE id=%s", (row["listing_id"],))
         db.execute("UPDATE station_revisions SET is_published=false WHERE id=%s", (revision_id,))
@@ -374,15 +388,14 @@ def revoke_approval(target: TARGET, revision_id: UUID, payload: AppealInput, adm
     """, (row["station_id"], target, row["listing_id"])).fetchall()
     for booking in bookings:
         if booking["status"] == "confirmed":
-            cancel_booking(db, booking, admin["id"], payload.reason)
+            cancel_booking(db, booking, admin_id, reason)
         else:
             db.execute("UPDATE bookings SET status='expired' WHERE id=%s", (booking["id"],))
     db.execute("""
         INSERT INTO approval_decisions (id,station_revision_id,charger_revision_id,actor_type,admin_id,decision,reason)
         VALUES (%s,%s,%s,'admin',%s,'revoked',%s)
     """, (uuid4(), revision_id if target == "station" else None, revision_id if target == "charger" else None,
-          admin["id"], payload.reason))
-    audit(db, "listing_approval_revoked", revision_id, admin["id"], payload.reason)
-    notify(db, row["operator_id"], f"approval:revoked:{uuid4()}", f"Listing approval was revoked. {payload.reason}",
+          admin_id, reason))
+    audit(db, "listing_approval_revoked", revision_id, admin_id, reason)
+    notify(db, row["operator_id"], f"approval:revoked:{uuid4()}", f"Listing approval was revoked. {reason}",
            f"/operator/stations/{row['station_id']}")
-    db.commit()

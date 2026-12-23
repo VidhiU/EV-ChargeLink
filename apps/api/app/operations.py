@@ -94,12 +94,15 @@ class WithdrawalDecision(BaseModel):
     reason: Remark
 
 
+WithdrawalStatus = Literal["requested", "paid", "rejected"]
+
+
 class WithdrawalRecord(BaseModel):
     id: UUID
     operator_id: UUID
     amount_paise: int
     balance_at_request_paise: int
-    status: Literal["requested", "paid", "rejected"]
+    status: WithdrawalStatus
     payout_destination: PayoutDestination
     payout_reference: str | None
     reason: str | None
@@ -458,10 +461,10 @@ def wallet_totals(db: Connection, operator_id: UUID) -> Row:
 
 
 @router.get("/operator/wallet")
-def wallet(operator: Operator, db: Db) -> WalletSummary:
+def wallet(operator: Operator, db: Db, withdrawal_limit: Annotated[int, Query(ge=0, le=100)] = 100) -> WalletSummary:
     totals = wallet_totals(db, operator["id"])
-    rows = db.execute("SELECT * FROM withdrawals WHERE operator_id = %s ORDER BY created_at DESC LIMIT 100",
-                      (operator["id"],)).fetchall()
+    rows = db.execute("SELECT * FROM withdrawals WHERE operator_id = %s ORDER BY created_at DESC, id DESC LIMIT %s",
+                      (operator["id"], withdrawal_limit)).fetchall()
     minimum = db.execute("SELECT minimum_withdrawal_paise FROM platform_settings WHERE id").fetchone()
     profile = db.execute("SELECT payout_destination FROM operator_profiles WHERE account_id = %s", (operator["id"],)).fetchone()
     if profile is None:
@@ -484,7 +487,7 @@ def request_withdrawal(payload: WithdrawalInput, operator: Operator, db: Db) -> 
         INSERT INTO withdrawals (id, operator_id, amount_paise, balance_at_request_paise, payout_destination)
         VALUES (%s,%s,%s,%s,%s)
     """, (request_id, owner, payload.amount_paise, balance, profile["payout_destination"]))
-    notify_admins(db, f"withdrawal:{request_id}", "A new test withdrawal is ready for review.", "/admin/withdrawals")
+    notify_admins(db, f"withdrawal:{request_id}", "A new test withdrawal is ready for review.", f"/admin/withdrawals/{request_id}")
     db.commit()
     return {"id": str(request_id)}
 
@@ -507,7 +510,7 @@ def decide_withdrawal(request_id: UUID, payload: WithdrawalDecision, admin: Admi
     if not row:
         raise HTTPException(409, "This withdrawal has already been processed or is unavailable.")
     notify(db, row["operator_id"], f"withdrawal:{request_id}:{payload.action}",
-           f"Your test withdrawal was marked {payload.action}.", "/operator/wallet")
+           f"Your test withdrawal was marked {payload.action}.", "/operator/withdrawals")
     audit(db, f"withdrawal_{payload.action}", request_id, admin["id"], payload.reason)
     db.commit()
 

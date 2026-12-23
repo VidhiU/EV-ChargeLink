@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
-import { istDate, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
+import { query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { adminTool } from "@/app/operations-actions";
 import { AppealCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
@@ -12,6 +12,7 @@ import { ledgerFilters, loadPaymentLedger, PaymentLedger } from "@/app/payment-l
 import type { HistorySearch } from "@/app/booking-history-filters";
 import { companyDocuments, documentLabel, hostDocuments } from "@/app/evidence-ui";
 import { AuditHistory } from "../audit-history";
+import { WithdrawalHistory } from "@/app/withdrawal-history";
 
 type Verification = { id: string; station_name: string; outcome: string; confidence: number | null; risk: string | null;
   findings: string[]; model_version: string; completed_at: string | null; sampled: boolean; checks: Schema["EvidenceCheck"][];
@@ -25,7 +26,10 @@ export default async function AdminPage({ params, searchParams }: {
   const { account, token } = await requireWorkspace("admin");
   if (section === "appeals") {
     const rows = await api<Appeal[]>("/api/v1/admin/appeals", {}, token);
-    return <OperationsPage account={account} title="Listing appeals"><AppealCards rows={rows} admin /></OperationsPage>;
+    return <OperationsPage account={account} title="Listing appeals">
+      <Link className="outline-button" href="/admin/reviews?view=appeals">Open appeal queue</Link>
+      <AppealCards rows={rows} admin />
+    </OperationsPage>;
   }
   if (section === "verification") {
     const [rows, settings] = await Promise.all([
@@ -33,6 +37,7 @@ export default async function AdminPage({ params, searchParams }: {
       api<Schema["VerificationRules"]>("/api/v1/admin/verification/settings", {}, token),
     ]);
     return <OperationsPage account={account} title="Verification oversight">
+      <Link className="outline-button" href="/admin/verification/samples">Sampled approvals</Link>
       <section className="surface roomy"><h2>Synthetic verifier settings</h2>
         <p className="muted">Automatic decisions apply only to recognized demo fixtures. The first station, duplicate evidence and batches above the charger limit go to manual review.</p>
         <WorkflowForm action={adminTool}><input type="hidden" name="action" value="verification-settings" />
@@ -65,7 +70,7 @@ export default async function AdminPage({ params, searchParams }: {
       <ul className="stack-list">{rows.map((row) => <li key={row.id} className="surface roomy">
         <div className="card-heading"><h2>{row.station_name}</h2><Status status={row.outcome} /></div>
         <p className="muted">{row.model_version}{row.confidence != null && ` · Confidence ${row.confidence}%`}
-          {row.risk && ` · ${titleCase(row.risk)} risk`}{row.sampled && " · Sampled for audit"}</p>
+          {row.risk && ` · ${titleCase(row.risk)} risk`}</p>
         <ul className="activity-list">{row.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
         {row.checks?.length > 0 && <details className="edit-panel"><summary>Individual document checks ({row.checks.length})</summary>
           <ul className="activity-list">{row.checks.map((check, index) => <li key={index}>
@@ -73,7 +78,10 @@ export default async function AdminPage({ params, searchParams }: {
             <p>{check.explanation} · {titleCase(check.risk)} risk{check.confidence != null && ` · ${check.confidence}%`}</p>
           </li>)}</ul>
         </details>}
-        <Link className="outline-button" href={`/admin/audit${query({ target_id: row.station_revision_id ?? row.charger_revision_id ?? undefined })}`}>View audit trail</Link>
+        <div className="inline-form">
+          <Link className="outline-button" href={`/admin/audit${query({ target_id: row.station_revision_id ?? row.charger_revision_id ?? undefined })}`}>View audit trail</Link>
+          {row.sampled && <Link className="outline-button" href={`/admin/verification/samples/${row.id}`}>View sampled approval</Link>}
+        </div>
       </li>)}</ul>
     </OperationsPage>;
   }
@@ -97,21 +105,8 @@ export default async function AdminPage({ params, searchParams }: {
     </OperationsPage>;
   }
   if (section === "withdrawals") {
-    const rows = await api<Schema["AdminWithdrawalRecord"][]>("/api/v1/admin/withdrawals", {}, token);
     return <OperationsPage account={account} title="Withdrawal requests">
-      {!rows.length && <Empty>No withdrawal requests yet.</Empty>}
-      <ul className="stack-list">{rows.map((row) => <li key={row.id} className="surface roomy">
-        <div className="card-heading"><h2>{row.operator_name} · {rupees(row.amount_paise)}</h2><Status status={row.status} /></div>
-        <p>Redeemable at request: {rupees(row.balance_at_request_paise)}</p><p>{titleCase(row.payout_destination)} · Requested {istDate(row.created_at)}</p>
-        {row.decided_at && <p>Processed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST</p>}
-        {row.payout_reference && <p className="booking-code">{row.payout_reference}</p>}{row.reason && <p>{row.reason}</p>}
-        {row.status === "requested" && <WorkflowForm action={adminTool}><input type="hidden" name="action" value="withdrawal" />
-          <input type="hidden" name="id" value={row.id} />
-          <label className="field-label">Decision reason<input className="field" name="reason" maxLength={600} required /></label>
-          <div className="inline-form"><button className="green-button" name="decision" value="paid">Mark demo payout paid</button>
-            <button className="outline-button" name="decision" value="rejected">Reject</button></div>
-        </WorkflowForm>}
-      </li>)}</ul>
+      <WithdrawalHistory role="admin" search={await searchParams} token={token} />
     </OperationsPage>;
   }
   if (section === "audit") {

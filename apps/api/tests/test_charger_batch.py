@@ -114,6 +114,9 @@ class ChargerBatchTests(unittest.TestCase):
                             self.check_station_revision_draft_workflow()
                             self.check_charger_revision_draft_workflow()
                             self.check_audit_history()
+                            self.check_sampled_approval_audits()
+                            self.check_manual_review_appeals()
+                            self.check_withdrawal_review_history()
                         finally:
                             server.terminate()
                             server.wait(timeout=15)
@@ -662,6 +665,231 @@ class ChargerBatchTests(unittest.TestCase):
         self.assertEqual(len(self.call("/admin/audit", admin)), 200)
         self.call(path + "?from_date=2025-07-03&to_date=2025-07-02", admin, expected=422)
         self.call(path + "?cursor=invalid", admin, expected=422)
+
+    def check_sampled_approval_audits(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("operator", "driver", "admin")}
+        operator, driver, admin = (tokens[role] for role in ("operator", "driver", "admin"))
+        path = "/admin/verification/samples"
+        self.call(path, expected=401)
+        self.call(path, operator, expected=403)
+        self.call(path, driver, expected=403)
+        self.call(path + "?cursor=invalid", admin, expected=422)
+        rules = self.call("/admin/verification/settings", admin)
+        self.call("/admin/verification/settings", admin, {**rules, "auto_decisions": True, "audit_percent": 100,
+                                                           "required_authorized_documents": []}, method="PUT")
+        station_id = str(demo_id("station"))
+        station_path = f"/operator/stations/{station_id}"
+        day = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
+        bays = [charger("audit-sample-review", 30, 34000, day.weekday()),
+                charger("audit-sample-revoke", 30, 36000, day.weekday())]
+        first_id, second_id = self.call(station_path + "/chargers/batch", operator, {"chargers": bays}, expected=201)["ids"]
+        with connect() as db:
+            pending = db.execute("SELECT count(*) AS count FROM listing_verifications WHERE outcome = 'pending'").fetchone()["count"]
+        self.verify(pending)
+
+        listing = next(row for row in self.call("/operator/stations", operator) if row["id"] == station_id)
+        revisions = {row["id"]: row["revision_id"] for row in listing["chargers"]}
+        samples = self.call(path, admin)["samples"]
+        by_revision = {sample["revision_id"]: sample for sample in samples}
+        first = by_revision[revisions[first_id]]
+        second = by_revision[revisions[second_id]]
+        first_path = f"{path}/{first['id']}"
+        second_path = f"{path}/{second['id']}"
+        notifications = self.call("/notifications", admin)
+        self.assertTrue(any(row["link"] == first_path for row in notifications))
+        detail = self.call(first_path, admin)
+        self.assertTrue(detail["can_revoke"])
+        self.assertEqual(detail["confidence"], 99)
+        self.assertEqual({doc["document_type"] for doc in detail["documents"]}, {"charger_datasheet", "charger_photo"})
+        self.assertEqual({check["outcome"] for check in detail["checks"]}, {"pass"})
+        self.call(first_path, operator, expected=403)
+        review = {"action": "reviewed", "reason": "Checked the captured synthetic evidence."}
+        self.call(first_path + "/review", operator, review, expected=403)
+        self.call(first_path + "/review", admin, {**review, "reason": " "}, expected=422)
+        self.call(first_path + "/review", admin, review, expected=204)
+        self.call(first_path + "/review", admin, review, expected=409)
+        reviewed = self.call(first_path, admin)
+        self.assertEqual(reviewed["audit_outcome"], "reviewed")
+        self.assertEqual(reviewed["reviewer_name"], "ChargeLink Admin")
+        self.assertEqual(reviewed["audit_reason"], review["reason"])
+        self.assertTrue(reviewed["reviewed_at"])
+
+        slots = self.call(f"/driver/chargers/{second_id}/slots?day={day}", driver)
+        booking = self.call("/driver/bookings", driver, {"charger_id": second_id, "vehicle_id": str(demo_id("vehicle")),
+                             "starts_at": slots[0]["starts_at"], "request_id": str(uuid4())}, expected=201)
+        payment_path = f"/driver/bookings/{booking['id']}/test-payment"
+        self.assertEqual(self.call(payment_path, driver, {"result": "success", "request_id": str(uuid4())})["booking"]["status"], "confirmed")
+        revoke = {"action": "revoked", "reason": "Sample audit identified a problem with the synthetic evidence."}
+        self.call(second_path + "/review", admin, revoke, expected=204)
+        self.call(second_path + "/review", admin, revoke, expected=409)
+        revoked = self.call(second_path, admin)
+        self.assertEqual(revoked["audit_outcome"], "revoked")
+        self.assertFalse(revoked["can_revoke"])
+        booking = self.call(f"/driver/bookings/{booking['id']}", driver)
+        self.assertEqual((booking["status"], booking["payment_status"], booking["refund_paise"]), ("cancelled", "refunded", 36000))
+        published = self.call(f"/driver/stations/{station_id}", driver)["chargers"]
+        self.assertIn(first_id, {row["id"] for row in published})
+        self.assertNotIn(second_id, {row["id"] for row in published})
+        done = {row["id"]: row["audit_outcome"] for row in self.call(path + "?status=completed", admin)["samples"]}
+        self.assertEqual({done[first["id"]], done[second["id"]]}, {"reviewed", "revoked"})
+        self.assertTrue({first["id"], second["id"]}.isdisjoint(row["id"] for row in self.call(path, admin)["samples"]))
+        events = self.call("/admin/audit/history?" + urlencode({"target_id": revisions[second_id], "source": "admin"}), admin)["entries"]
+        self.assertCountEqual([event["action"] for event in events], ["listing_approval_revoked", "verification_sample_reviewed"])
+
+    def check_manual_review_appeals(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("operator", "driver", "admin")}
+        operator, driver, admin = (tokens[role] for role in ("operator", "driver", "admin"))
+        queue = "/admin/appeals/queue"
+        self.call(queue, expected=401)
+        self.call(queue, driver, expected=403)
+        self.call(queue, operator, expected=403)
+        self.call(queue + "?cursor=invalid", admin, expected=422)
+        rules = self.call("/admin/verification/settings", admin)
+        self.call("/admin/verification/settings", admin, {**rules, "auto_decisions": False}, method="PUT")
+        profile_document = "/operator/documents/business_registration"
+        previous = self.call(profile_document, operator, proof("business_registration", "appeal-profile-original"), expected=201)
+        station_id = str(demo_id("station"))
+        revision_path = f"/operator/stations/{station_id}/revisions"
+        public_path = f"/driver/stations/{station_id}"
+        public_before = self.call(public_path, driver)
+        name = "AppealReviewFixture"
+        submission = {**station(name), "photos": [photo(1, "orange")]}
+        self.call(revision_path, operator, submission, expected=201)
+        replacement = self.call(profile_document, operator, proof("business_registration", "appeal-profile-replacement"), expected=201)
+        self.verify(1)
+        original = next(row for row in self.call("/admin/reviews", admin) if row["target"] == "station" and row["name"] == name)
+        reason = "The sample needs a manual second look."
+        self.call(f"/admin/reviews/station/{original['id']}", admin, {"action": "reject", "reason": reason}, expected=204)
+        record = next(row for row in self.call("/operator/appeals", operator) if row["station_revision_id"] == original["id"])
+        request_path = f"/operator/appeals/{record['id']}"
+        count_before = self.call("/admin/overview", admin)["awaiting_review"]
+        request = {"reason": "Please review the station and gallery samples again."}
+        appeal_id = self.call(request_path, operator, request, expected=201)["id"]
+        self.call(request_path, operator, request, expected=409)
+        self.call(revision_path, operator, {**submission, "name": "NewerAppealFixture"}, expected=409)
+        self.assertEqual(self.call("/admin/overview", admin)["awaiting_review"], count_before + 1)
+        self.assertIn(f"/admin/reviews/appeals/{appeal_id}", {row["link"] for row in self.call("/notifications", admin)})
+        self.assertEqual([row["id"] for row in self.call(queue + "?" + urlencode({"q": name.lower()}), admin)["entries"]], [appeal_id])
+        self.assertEqual(self.call(queue + "?q=no-matching-appeal", admin)["entries"], [])
+
+        path = f"/admin/appeals/{appeal_id}"
+        self.call(path, operator, expected=403)
+        self.call(path, driver, expected=403)
+        detail = self.call(path, admin)
+        self.assertEqual((detail["revision_id"], detail["status"]), (original["id"], "requested"))
+        self.assertEqual(detail["rejection_reason"], reason)
+        self.assertEqual(detail["rejector_name"], "ChargeLink Admin")
+        self.assertEqual(detail["appeal_reason"], request["reason"])
+        self.assertEqual(detail["documents"], original["documents"])
+        self.assertEqual(detail["photos"], original["photos"])
+        self.assertEqual([row["id"] for row in detail["operator_documents"]], [previous["id"]])
+        self.assertNotIn(replacement["id"], {row["document_id"] for row in detail["checks"]})
+        self.assertEqual(self.call(public_path, driver)["published_revision_id"], public_before["published_revision_id"])
+
+        decision = {"decision": "approved", "reason": ("Recorded review of submitted evidence. " * 15).strip()}
+        self.assertTrue(500 < len(decision["reason"]) <= 600)
+        self.call(path, operator, decision, expected=403)
+        self.call(path, admin, decision, expected=204)
+        self.call(path, admin, decision, expected=409)
+        decided = self.call(path, admin)
+        self.assertEqual((decided["status"], decided["reviewer_name"], decided["decision_reason"]),
+                         ("approved", "ChargeLink Admin", decision["reason"]))
+        self.assertTrue(decided["decided_at"])
+        self.assertNotIn(appeal_id, {row["id"] for row in self.call(queue, admin)["entries"]})
+        self.assertEqual(self.call("/admin/overview", admin)["awaiting_review"], count_before)
+        public_after = self.call(public_path, driver)
+        self.assertEqual(public_after["published_revision_id"], original["id"])
+        self.assertEqual(public_after["photo_ids"], [row["id"] for row in original["photos"]])
+        events = self.call("/admin/audit/history?" + urlencode({"target_id": appeal_id}), admin)["entries"]
+        self.assertCountEqual([entry["action"] for entry in events], ["listing_appeal_requested", "listing_appeal_approved"])
+
+    def check_withdrawal_review_history(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("operator", "driver", "admin")}
+        operator, driver, admin = (tokens[role] for role in ("operator", "driver", "admin"))
+        other = self.call("/auth/operator/signup", payload={"display_name": "Other Payout Operator", "company": "Other Payouts",
+                                                          "operator_type": "authorized", "email": "other-payout@example.test",
+                                                          "password": "sample-operator-password"}, expected=201)
+        owner = demo_id("operator")
+        own_history = "/operator/withdrawals/history"
+        admin_history = "/admin/withdrawals/history"
+        self.call(own_history, expected=401)
+        self.call(own_history, driver, expected=403)
+        self.call(admin_history, operator, expected=403)
+        self.call(admin_history + "?cursor=invalid", admin, expected=422)
+        old_time = datetime(2025, 7, 4, 7, tzinfo=UTC)
+        past, other_id = [uuid4() for _ in range(104)], uuid4()
+        slot = uuid4()
+        with connect() as db, db.cursor() as cursor:
+            cursor.execute("INSERT INTO booking_slots (id, charger_id, starts_at) VALUES (%s, %s, %s)",
+                           (slot, demo_id("charger"), old_time))
+            cursor.execute("""
+                INSERT INTO bookings (id, slot_id, driver_id, vehicle_id, request_id, status, amount_paise, commission_paise,
+                    hold_expires_at, confirmed_at, release_eligible_at, settled_at, snapshot)
+                VALUES (%s, %s, %s, %s, %s, 'completed', 300000, 30000, %s, %s, %s, %s, '{"station_name":"Payout fixture"}')
+            """, (uuid4(), slot, demo_id("driver"), demo_id("vehicle"), uuid4(), old_time, old_time, old_time, old_time))
+            cursor.executemany("""
+                INSERT INTO withdrawals (id, operator_id, amount_paise, balance_at_request_paise, status,
+                    reason, decided_by, decided_at, created_at, payout_reference)
+                VALUES (%s, %s, 10000, 100000, %s, 'Synthetic earlier request', %s, %s, %s, %s)
+            """, [(item, owner, "paid" if item == past[0] else "rejected", demo_id("admin"), old_time, old_time,
+                   f"DEMO-{item}" if item == past[0] else None) for item in past] +
+                  [(other_id, other["account"]["id"], "rejected", demo_id("admin"), old_time, old_time, None)])
+
+        rejected = self.call(own_history + "?status=rejected", operator)
+        seen = []
+        for _ in range(5):
+            seen.extend(row["id"] for row in rejected["withdrawals"])
+            if rejected["older_cursor"] is None:
+                break
+            rejected = self.call(own_history + "?" + urlencode({"status": "rejected", "cursor": rejected["older_cursor"]}), operator)
+        self.assertEqual(seen, [str(item) for item in sorted(past[1:], reverse=True)])
+        other_rows = self.call(own_history, other["token"])["withdrawals"]
+        self.assertEqual([row["id"] for row in other_rows], [str(other_id)])
+        self.assertEqual(len(self.call("/operator/wallet", operator)["withdrawals"]), 100)
+        self.assertEqual(len(self.call("/operator/wallet?withdrawal_limit=5", operator)["withdrawals"]), 5)
+
+        wallet = self.call("/operator/wallet?withdrawal_limit=0", operator)
+        balance = wallet["redeemable_paise"]
+        profile = self.call("/operator/profile", operator)
+        self.call("/operator/profile", operator, {**profile, "payout_destination": "demo_bank"}, method="PATCH", expected=204)
+        first = self.call("/operator/withdrawals", operator, {"amount_paise": 60000}, expected=201)["id"]
+        self.call("/operator/profile", operator, {**profile, "payout_destination": "demo_wallet"}, method="PATCH", expected=204)
+        second = self.call("/operator/withdrawals", operator, {"amount_paise": 40000}, expected=201)["id"]
+        first_path = f"/admin/withdrawals/{first}"
+        second_path = f"/admin/withdrawals/{second}"
+        self.assertIn(first_path, {item["link"] for item in self.call("/notifications", admin)})
+        self.call(first_path, operator, expected=403)
+        self.call(first_path, driver, expected=403)
+        first_review = self.call(first_path, admin)
+        first_row = first_review["withdrawal"]
+        self.assertEqual((first_row["balance_at_request_paise"], first_row["payout_destination"]), (balance, "demo_bank"))
+        self.assertEqual(self.call(second_path, admin)["withdrawal"]["payout_destination"], "demo_wallet")
+        self.assertEqual([row["id"] for row in first_review["earlier_requests"]],
+                         [str(item) for item in sorted(past, reverse=True)[:10]])
+        earlier = self.call(first_path + "?" + urlencode({"cursor": first_review["older_cursor"]}), admin)["earlier_requests"]
+        self.assertEqual([row["id"] for row in earlier], [str(item) for item in sorted(past, reverse=True)[10:20]])
+        forged = json.dumps({"created_at": "2099-01-01T00:00:00Z", "id": second})
+        bounded = self.call(first_path + "?" + urlencode({"cursor": forged}), admin)
+        self.assertEqual(bounded["earlier_requests"], first_review["earlier_requests"])
+        pending = self.call(admin_history + "?" + urlencode({"status": "requested", "q": profile["company"]}), admin)["withdrawals"]
+        self.assertEqual({item["id"] for item in pending}, {first, second})
+
+        self.call(second_path, admin, {"action": "rejected", "reason": "Test payout rejected."}, expected=204)
+        self.call(first_path, admin, {"action": "paid", "reason": "Test payout processed."}, expected=204)
+        self.call(first_path, admin, {"action": "paid", "reason": "Duplicate payout attempt."}, expected=409)
+        reviewed = self.call(first_path, admin)
+        self.assertEqual(reviewed["reviewer_name"], "ChargeLink Admin")
+        self.assertEqual(reviewed["withdrawal"]["payout_reference"], f"DEMO-{first}")
+        payouts = self.call(admin_history + "?" + urlencode({"status": "paid", "q": f"demo-{first}"}), admin)
+        self.assertEqual([item["id"] for item in payouts["withdrawals"]], [first])
+        self.assertEqual(self.call("/operator/wallet?withdrawal_limit=0", operator)["redeemable_paise"], balance - 60000)
+        self.assertIn("/operator/withdrawals", {item["link"] for item in self.call("/notifications", operator)})
 
 
 if __name__ == "__main__":
