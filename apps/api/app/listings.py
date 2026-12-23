@@ -234,6 +234,15 @@ def owned_station(db: Connection, operator_id: UUID, station_id: UUID, *, lock: 
     return station
 
 
+def lock_owned_charger(db: Connection, operator_id: UUID, station_id: UUID, charger_id: UUID) -> None:
+    if not db.execute("""
+        SELECT c.id FROM chargers c JOIN stations s ON s.id = c.station_id
+        WHERE c.id = %s AND s.id = %s AND s.operator_id = %s AND c.archived_at IS NULL AND s.archived_at IS NULL
+        FOR UPDATE OF c
+    """, (charger_id, station_id, operator_id)).fetchone():
+        raise HTTPException(404, "Charger not found.")
+
+
 def save_proofs(db: Connection, proof: SampleProof | None, documents: list[StationProof] | list[ChargerProof],
                 target: TARGET, revision_id: UUID) -> None:
     if proof is None and not documents:
@@ -272,10 +281,16 @@ def next_submission_state(db: Connection, target: TARGET, parent_id: UUID) -> st
     return "resubmitted" if last and last["approval_status"] == "rejected" else "submitted"
 
 
+def latest_revision_id(db: Connection, target: TARGET, parent_id: UUID) -> UUID | None:
+    _, revisions, parent_column = revision_tables(target)
+    previous = db.execute(sql.SQL("""
+        SELECT id FROM {} WHERE {} = %s ORDER BY created_at DESC, id DESC LIMIT 1
+    """).format(revisions, parent_column), (parent_id,)).fetchone()
+    return previous["id"] if previous else None
+
+
 def insert_station_revision(db: Connection, station_id: UUID, payload: StationInput, state: str) -> UUID:
-    previous = db.execute("""
-        SELECT id FROM station_revisions WHERE station_id = %s ORDER BY created_at DESC, id DESC LIMIT 1
-    """, (station_id,)).fetchone()
+    previous = latest_revision_id(db, "station", station_id)
     revision = uuid4()
     db.execute("""
         INSERT INTO station_revisions (id, station_id, name, station_type, address, public_area,
@@ -284,7 +299,7 @@ def insert_station_revision(db: Connection, station_id: UUID, payload: StationIn
     """, (revision, station_id, payload.name, payload.station_type, payload.address, payload.public_area,
           payload.latitude, payload.longitude, Jsonb(payload.facilities), state))
     save_proofs(db, payload.proof, payload.documents, "station", revision)
-    save_gallery(db, revision, previous["id"] if previous else None, payload)
+    save_gallery(db, revision, previous, payload)
     return revision
 
 
@@ -330,12 +345,20 @@ def create_station(payload: SetupInput, operator: Operator, db: Db) -> Submissio
     return SubmissionResult(id=station)
 
 
+def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID, payload: StationInput, *,
+                            base_revision_id: UUID | None = None) -> UUID:
+    owned_station(db, operator_id, station_id, lock=True)
+    if base_revision_id is not None and latest_revision_id(db, "station", station_id) != base_revision_id:
+        raise HTTPException(409, "The station has a newer revision. Start a new draft from the current station before submitting.")
+    revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
+    capture_verifications(db, operator_id, [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
+    notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
+    return revision
+
+
 @router.post("/operator/stations/{station_id}/revisions", status_code=201)
 def revise_station(station_id: UUID, payload: StationInput, operator: Operator, db: Db) -> SubmissionResult:
-    owned_station(db, operator["id"], station_id, lock=True)
-    revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
-    capture_verifications(db, operator["id"], [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
-    notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
+    submit_station_revision(db, operator["id"], station_id, payload)
     db.commit()
     return SubmissionResult(id=station_id)
 
@@ -346,30 +369,37 @@ def submit_new_chargers(db: Connection, operator_id: UUID, station_id: UUID, cha
     capture_verifications(db, operator_id, [("charger", revision) for _, revision in created])
     message = "A new charger needs review." if len(created) == 1 else f"{len(created)} new chargers need review."
     notify_admins(db, f"listing:new:{created[0][0]}", message, "/admin/reviews")
-    db.commit()
     return [charger_id for charger_id, _ in created]
 
 
 @router.post("/operator/stations/{station_id}/chargers", status_code=201)
 def add_charger(station_id: UUID, payload: ChargerInput, operator: Operator, db: Db) -> SubmissionResult:
-    return SubmissionResult(id=submit_new_chargers(db, operator["id"], station_id, [payload])[0])
+    ids = submit_new_chargers(db, operator["id"], station_id, [payload])
+    db.commit()
+    return SubmissionResult(id=ids[0])
 
 
 @router.post("/operator/stations/{station_id}/chargers/batch", status_code=201)
 def add_charger_batch(station_id: UUID, payload: ChargerBatchInput, operator: Operator, db: Db) -> ChargerBatchResult:
-    return ChargerBatchResult(ids=submit_new_chargers(db, operator["id"], station_id, payload.chargers))
+    ids = submit_new_chargers(db, operator["id"], station_id, payload.chargers)
+    db.commit()
+    return ChargerBatchResult(ids=ids)
+
+
+def submit_charger_revision(db: Connection, operator_id: UUID, station_id: UUID, charger_id: UUID, payload: ChargerInput, *,
+                            base_revision_id: UUID | None = None) -> UUID:
+    lock_owned_charger(db, operator_id, station_id, charger_id)
+    if base_revision_id is not None and latest_revision_id(db, "charger", charger_id) != base_revision_id:
+        raise HTTPException(409, "The charger has a newer revision. Start a new draft from the current charger before submitting.")
+    revision = insert_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
+    capture_verifications(db, operator_id, [("charger", revision)])
+    notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
+    return revision
 
 
 @router.post("/operator/stations/{station_id}/chargers/{charger_id}/revisions", status_code=201)
 def revise_charger(station_id: UUID, charger_id: UUID, payload: ChargerInput, operator: Operator, db: Db) -> SubmissionResult:
-    owned_station(db, operator["id"], station_id)
-    if not db.execute("""
-        SELECT id FROM chargers WHERE id = %s AND station_id = %s AND archived_at IS NULL FOR UPDATE
-    """, (charger_id, station_id)).fetchone():
-        raise HTTPException(404, "Charger not found.")
-    revision = insert_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
-    capture_verifications(db, operator["id"], [("charger", revision)])
-    notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
+    submit_charger_revision(db, operator["id"], station_id, charger_id, payload)
     db.commit()
     return SubmissionResult(id=charger_id)
 
@@ -473,12 +503,12 @@ def download_proof(proof_id: UUID, account: CurrentAccount, db: Db) -> Response:
 
 @router.post("/admin/reviews/{target}/{revision_id}", status_code=204)
 def decide_review(target: TARGET, revision_id: UUID, payload: ReviewDecisionInput, admin: Admin, db: Db) -> None:
-    apply_listing_decision(db, target, revision_id, payload, admin["id"])
+    apply_listing_decision(db, target, revision_id, payload.action, payload.reason, admin["id"])
     db.commit()
 
 
 def apply_listing_decision(
-    db: Connection, target: TARGET, revision_id: UUID, payload: ReviewDecisionInput,
+    db: Connection, target: TARGET, revision_id: UUID, action: Literal["approve", "reject", "start_review"], reason: str,
     admin_id: UUID | None, *, appeal: bool = False, verification: dict | None = None,
 ) -> None:
     parent, revisions, parent_column = revision_tables(target)
@@ -494,13 +524,16 @@ def apply_listing_decision(
         SELECT 1 FROM listing_verifications WHERE {} = %s AND outcome = 'pending'
     """).format(verification_fk), (revision_id,)).fetchone():
         raise HTTPException(409, "Wait for the verification worker to finish.")
-    if revision["approval_status"] not in REVIEW_STATES and not (appeal and revision["approval_status"] == "rejected"):
+    if appeal and latest_revision_id(db, target, listing["id"]) != revision_id:
+        raise HTTPException(409, "This appeal refers to an older submission.")
+    eligible_states = ("rejected",) if appeal else REVIEW_STATES
+    if revision["approval_status"] not in eligible_states:
         raise HTTPException(409, "This submission has already been decided.")
-    if payload.action == "start_review":
+    if action == "start_review":
         db.execute(sql.SQL("UPDATE {} SET approval_status = 'under_review' WHERE id = %s").format(revisions), (revision_id,))
         audit(db, "listing_review_started", revision_id, admin_id)
     else:
-        approved = payload.action == "approve"
+        approved = action == "approve"
         decision = "approved" if approved else "rejected"
         if approved:
             db.execute(sql.SQL("UPDATE {} SET is_published = false WHERE {} = %s AND is_published")
@@ -523,12 +556,12 @@ def apply_listing_decision(
             INSERT INTO approval_decisions (id, station_revision_id, charger_revision_id, actor_type, admin_id, decision, reason)
             VALUES (%s, %s, %s, %s, %s, %s, %s)
         """, (uuid4(), revision_id if target == "station" else None, revision_id if target == "charger" else None,
-              "admin" if admin_id else "ai", admin_id, decision, payload.reason or "Approved after manual review."))
+              "admin" if admin_id else "ai", admin_id, decision, reason or "Approved after manual review."))
         station_id = listing["id"] if target == "station" else db.execute(
             "SELECT station_id FROM chargers WHERE id = %s", (listing["id"],)
         ).fetchone()["station_id"]
         owner = db.execute("SELECT operator_id FROM stations WHERE id = %s", (station_id,)).fetchone()
         notify(db, owner["operator_id"], f"listing:{revision_id}:{decision}",
-               f"Your {target} submission was {decision}. {payload.reason}".strip(), f"/operator/stations/{station_id}")
-        audit(db, f"listing_{decision}", revision_id, admin_id, payload.reason,
+               f"Your {target} submission was {decision}. {reason}".strip(), f"/operator/stations/{station_id}")
+        audit(db, f"listing_{decision}", revision_id, admin_id, reason,
               verification, automated=admin_id is None)

@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
-import { istDate, istTime, rupees, titleCase } from "@/lib/booking-ui";
+import { rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { operatorTool } from "@/app/operations-actions";
-import { AppealCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
+import { AppealCards, Empty, OperationsPage } from "@/app/operations-ui";
 import type { Appeal } from "@/app/operations-ui";
 import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { ReviewList } from "../review-list";
-import { ledgerFilters, PaymentLedger } from "@/app/payment-ledger";
+import { ledgerFilters, loadPaymentLedger, PaymentLedger } from "@/app/payment-ledger";
 import type { HistorySearch } from "@/app/booking-history-filters";
+import { WithdrawalHistory, WithdrawalList } from "@/app/withdrawal-history";
 
 export default async function OperatorPage({ params, searchParams }: { params: Promise<{section:string}>; searchParams: Promise<HistorySearch> }) {
   const { section } = await params;
@@ -22,6 +23,12 @@ export default async function OperatorPage({ params, searchParams }: { params: P
   if (section === "complaints") {
     return <OperationsPage account={account} title="Complaints & resolution">
       <ComplaintHistory role="operator" token={token} search={await searchParams} path="/operator/complaints" />
+    </OperationsPage>;
+  }
+  if (section === "withdrawals") {
+    return <OperationsPage account={account} title="Withdrawal history">
+      <Link className="breadcrumb" href="/operator/wallet">← Wallet &amp; payouts</Link>
+      <WithdrawalHistory role="operator" search={await searchParams} token={token} />
     </OperationsPage>;
   }
   if (section === "reviews") {
@@ -42,9 +49,9 @@ export default async function OperatorPage({ params, searchParams }: { params: P
   }
   if (section !== "wallet") notFound();
   const filters = ledgerFilters(await searchParams);
-  const [wallet, records] = await Promise.all([
-    api<Schema["WalletSummary"]>("/api/v1/operator/wallet", {}, token),
-    api<Schema["PaymentRecord"][]>(`/api/v1/operator/wallet/entries${filters.request}`, {}, token),
+  const [wallet, ledger] = await Promise.all([
+    api<Schema["WalletSummary"]>("/api/v1/operator/wallet?withdrawal_limit=5", {}, token),
+    loadPaymentLedger("operator", filters, token),
   ]);
   return <OperationsPage account={account} title="Wallet & payouts">
     <dl className="metrics">{[["Pending in escrow",wallet.pending_paise],["Redeemable",wallet.redeemable_paise],
@@ -59,13 +66,12 @@ export default async function OperatorPage({ params, searchParams }: { params: P
         <button className="green-button" disabled={wallet.redeemable_paise < wallet.minimum_withdrawal_paise}>Request withdrawal</button>
       </WorkflowForm>
     </section>
-    <PaymentLedger records={records} filters={filters} />
-    <h2>Withdrawal history</h2>{!wallet.withdrawals.length && <Empty>No withdrawal requests yet.</Empty>}
-    <ul className="stack-list">{wallet.withdrawals.map((row) => <li className="surface row-card" key={row.id}>
-      <div><strong>{rupees(row.amount_paise)}</strong><p>{istDate(row.created_at)} · {istTime(row.created_at)} IST</p>
-        <p>{titleCase(row.payout_destination)}</p>{row.payout_reference && <p className="booking-code">{row.payout_reference}</p>}
-        {row.decided_at && <p>Processed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST</p>}{row.reason && <p>{row.reason}</p>}
-      </div><Status status={row.status} />
-    </li>)}</ul>
+    <PaymentLedger {...ledger} filters={filters} />
+    <section className="stack-list">
+      <div className="card-heading"><h2>Recent withdrawals</h2>
+        <Link className="outline-button" href="/operator/withdrawals">View withdrawal history</Link>
+      </div>
+      {wallet.withdrawals.length ? <WithdrawalList rows={wallet.withdrawals} /> : <Empty>No withdrawal requests yet.</Empty>}
+    </section>
   </OperationsPage>;
 }

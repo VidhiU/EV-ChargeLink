@@ -92,6 +92,7 @@ export async function operatorTool(_: FormState, form: FormData): Promise<FormSt
     if (action === "withdraw") {
       await api("/api/v1/operator/withdrawals", json({ amount_paise: paise(field(form, "amount")) }), token);
       revalidatePath("/operator/wallet");
+      revalidatePath("/operator/withdrawals");
       return { notice: "Withdrawal requested." };
     }
     const target = id(form);
@@ -156,10 +157,28 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
       }, "PUT"), token);
       revalidatePath("/admin/verification");
     } else if (action === "appeal") {
-      await api(`/api/v1/admin/appeals/${id(form)}`, json({
+      const appealId = id(form);
+      await api(`/api/v1/admin/appeals/${appealId}`, json({
         decision: field(form, "decision"), reason: field(form, "reason"),
       }), token);
       revalidatePath("/admin/appeals");
+      revalidatePath("/admin/reviews");
+      revalidatePath(`/admin/reviews/appeals/${appealId}`);
+      revalidatePath("/admin/audit");
+    } else if (action === "review-verification-sample") {
+      const sample = id(form);
+      const decision = field(form, "decision");
+      await api(`/api/v1/admin/verification/samples/${sample}/review`, json({
+        action: decision, reason: field(form, "reason"),
+      }), token);
+      revalidatePath("/admin/verification/samples");
+      revalidatePath(`/admin/verification/samples/${sample}`);
+      revalidatePath("/admin/audit");
+      if (decision === "revoked") {
+        revalidatePath("/admin/accounts/[accountId]", "page");
+        revalidatePath("/admin/accounts");
+      }
+      return { notice: "Audit review saved." };
     } else if (action === "revoke") {
       const target = field(form, "target");
       if (target !== "station" && target !== "charger") throw new ApiError(422, "Choose an approval.");
@@ -172,10 +191,12 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
       }), token);
       revalidatePath("/admin/accounts/[accountId]", "page");
     } else if (action === "withdrawal") {
-      await api(`/api/v1/admin/withdrawals/${id(form)}`, json({
+      const withdrawal = id(form);
+      await api(`/api/v1/admin/withdrawals/${withdrawal}`, json({
         action: field(form, "decision"), reason: field(form, "reason"),
       }), token);
       revalidatePath("/admin/withdrawals");
+      revalidatePath(`/admin/withdrawals/${withdrawal}`);
     } else throw new ApiError(422, "Choose an action.");
     return { notice: "Saved." };
   } catch (error) {

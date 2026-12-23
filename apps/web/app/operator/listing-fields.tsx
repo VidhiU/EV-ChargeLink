@@ -5,7 +5,13 @@ import { StationLocationPicker } from "./location-picker";
 import { SampleDocumentField } from "./sample-document-field";
 import { GalleryFields } from "./gallery-fields";
 
-export function StationFields({ station, draft, offerProof }: { station?: Schema["StationSummary"]; draft?: Schema["DraftStationView"]; offerProof: boolean }) {
+export function StationFields({ station, draft, offerProof, basePhotos, removedPhotoSlots }: {
+  station?: Schema["StationSummary"];
+  draft?: Schema["DraftStationView"];
+  offerProof: boolean;
+  basePhotos?: Schema["GalleryPhoto"][];
+  removedPhotoSlots?: number[];
+}) {
   const values = draft ?? station;
   return (
     <>
@@ -23,7 +29,7 @@ export function StationFields({ station, draft, offerProof }: { station?: Schema
           {amenities.map((name) => <label key={name}><input type="checkbox" name="facilities" value={name} defaultChecked={values?.facilities?.includes(name)} />{name}</label>)}
         </div>
       </fieldset>
-      <GalleryFields photos={station?.photos} draftPhotos={draft?.photos} />
+      <GalleryFields photos={basePhotos ?? station?.photos} draftPhotos={draft?.photos} removedSlots={removedPhotoSlots} />
       {offerProof && <fieldset className="form-fields"><legend className="field-label">Station verification documents</legend>
         <SampleDocumentField title="Charging setup photo (sample)" documentType="setup_photo" saved={draft?.documents} />
         <SampleDocumentField title="Installation photo (sample)" documentType="installation_photo" saved={draft?.documents} />

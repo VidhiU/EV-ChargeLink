@@ -75,6 +75,7 @@ class OperatingHours(BaseModel):
 
 class ChargerSummary(BaseModel):
     id: UUID
+    revision_id: UUID
     charger_type: str
     connector_type: str
     power_kw: Decimal
@@ -96,6 +97,7 @@ class GalleryPhoto(BaseModel):
 
 class StationSummary(BaseModel):
     id: UUID
+    revision_id: UUID
     name: str
     address: str
     approval_status: str

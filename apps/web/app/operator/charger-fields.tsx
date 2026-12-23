@@ -4,7 +4,7 @@ import { ScheduleFields } from "./schedule-fields";
 import { SampleDocumentField } from "./sample-document-field";
 
 export function ChargerFields({ charger, draft, offerProof, prefix = "" }: {
-  charger?: Schema["ChargerSummary"]; draft?: Schema["DraftChargerView"]; offerProof: boolean; prefix?: string;
+  charger?: Schema["ChargerSummary"]; draft?: Schema["DraftChargerChangeView"]; offerProof: boolean; prefix?: string;
 }) {
   const values = draft ?? charger;
   const price = draft ? draft.price : charger ? charger.price_per_hour_paise / 100 : undefined;
