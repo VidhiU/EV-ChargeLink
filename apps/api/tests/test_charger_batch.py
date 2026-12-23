@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from PIL import Image
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from app.database import connect
 from app.migrate import migrate
@@ -117,6 +118,7 @@ class ChargerBatchTests(unittest.TestCase):
                             self.check_sampled_approval_audits()
                             self.check_manual_review_appeals()
                             self.check_withdrawal_review_history()
+                            self.check_operator_booking_history()
                         finally:
                             server.terminate()
                             server.wait(timeout=15)
@@ -890,6 +892,94 @@ class ChargerBatchTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in payouts["withdrawals"]], [first])
         self.assertEqual(self.call("/operator/wallet?withdrawal_limit=0", operator)["redeemable_paise"], balance - 60000)
         self.assertIn("/operator/withdrawals", {item["link"] for item in self.call("/notifications", operator)})
+
+    def check_operator_booking_history(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("operator", "driver", "admin")}
+        operator = tokens["operator"]
+        other = self.call("/auth/operator/signup", payload={"display_name": "Other Session Operator", "company": "Other Sessions",
+                                                          "operator_type": "authorized", "email": "other-sessions@example.test",
+                                                          "password": "sample-operator-password"}, expected=201)
+        path = "/operator/bookings/history"
+        self.call(path, expected=401)
+        for role in ("driver", "admin"):
+            self.call(path, tokens[role], expected=403)
+        self.call(path + "?past_cursor=invalid", operator, expected=422)
+        self.call(path + "?from_date=2025-07-03&to_date=2025-07-02", operator, expected=422)
+
+        station_id, other_station = uuid4(), uuid4()
+        first_bay, second_bay, other_bay = uuid4(), uuid4(), uuid4()
+        past_start = datetime(2025, 7, 2, 18, 29, tzinfo=UTC)
+        ongoing = datetime.now(UTC) - timedelta(minutes=30)
+        snapshot = Jsonb({"station_name": "Session history fixture", "address": "Synthetic location", "station_type": "authorized",
+                          "charger_type": "DC", "connector_type": "CCS2", "power_kw": 30, "vehicle": "Synthetic EV",
+                          "vehicle_registration": "TEST", "latitude": 18.5, "longitude": 73.8})
+        with connect() as db:
+            db.execute("INSERT INTO stations (id, operator_id) VALUES (%s, %s), (%s, %s)",
+                       (station_id, demo_id("operator"), other_station, other["account"]["id"]))
+            db.execute("INSERT INTO chargers (id, station_id) VALUES (%s, %s), (%s, %s), (%s, %s)",
+                       (first_bay, station_id, second_bay, station_id, other_bay, other_station))
+
+            def record(bay, starts, status):
+                slot, booking = uuid4(), uuid4()
+                db.execute("INSERT INTO booking_slots (id, charger_id, starts_at) VALUES (%s, %s, %s)", (slot, bay, starts))
+                db.execute("""
+                    INSERT INTO bookings (id, slot_id, driver_id, vehicle_id, request_id, status, amount_paise, commission_paise,
+                        hold_expires_at, confirmed_at, release_eligible_at, snapshot)
+                    VALUES (%s, %s, %s, %s, %s, %s, 40000, 4000, %s, %s, %s, %s)
+                """, (booking, slot, demo_id("driver"), demo_id("vehicle"), uuid4(), status, starts,
+                      None if status == "pending_payment" else starts, starts + timedelta(hours=6), snapshot))
+                return starts, booking
+
+            past = [record(first_bay if index % 2 == 0 else second_bay, past_start + timedelta(minutes=index // 2),
+                           "cancelled" if index == 0 else "completed") for index in range(103)]
+            upcoming = [record(first_bay, ongoing + timedelta(hours=index), "confirmed") for index in range(27)]
+            record(second_bay, ongoing, "pending_payment")
+            foreign = record(other_bay, past_start, "completed")[1]
+            db.execute("INSERT INTO booking_refunds (booking_id, amount_paise, reason) VALUES (%s, 40000, 'Synthetic refund')",
+                       (past[0][1],))
+            db.execute("""
+                INSERT INTO complaints (id, booking_id, category, description, status, assigned_to)
+                VALUES (%s, %s, 'charger_fault', 'Synthetic complaint', 'resolved', 'operator')
+            """, (uuid4(), past[2][1]))
+
+        def history(**filters):
+            return self.call(path + "?" + urlencode({"station_id": station_id, **filters}), operator)
+
+        def ids(page):
+            return [booking["id"] for booking in page["bookings"]]
+
+        first = history()
+        self.assertEqual(ids(first["upcoming"]), [str(booking) for _, booking in upcoming[:25]])
+        later = history(upcoming_cursor=first["upcoming"]["next_cursor"])
+        self.assertEqual(ids(later["upcoming"]), [str(booking) for _, booking in upcoming[25:]])
+        self.assertEqual(ids(later["past"]), ids(first["past"]))
+        self.assertIsNone(later["upcoming"]["next_cursor"])
+        for order, descending in (("newest", True), ("oldest", False)):
+            page = history(sort=order)
+            found = []
+            for _ in range(5):
+                found.extend(ids(page["past"]))
+                self.assertEqual(ids(page["upcoming"]), ids(first["upcoming"]))
+                cursor = page["past"]["next_cursor"]
+                if cursor is None:
+                    break
+                page = history(sort=order, past_cursor=cursor)
+            self.assertEqual(found, [str(booking) for _, booking in sorted(past, reverse=descending)])
+
+        boundary = history(from_date="2025-07-02", to_date="2025-07-02", charger_id=second_bay)
+        self.assertEqual(ids(boundary["past"]), [str(past[1][1])])
+        refunded = history(status="cancelled", payment_status="refunded", complaint_status="none")
+        self.assertEqual(ids(refunded["past"]), [str(past[0][1])])
+        resolved = history(status="completed", payment_status="test_paid", complaint_status="resolved")
+        self.assertEqual(ids(resolved["past"]), [str(past[2][1])])
+        self.assertEqual(resolved["past"]["bookings"][0]["driver_first_name"], "Aditi")
+        self.assertTrue(resolved["past"]["bookings"][0]["driver_phone_masked"].startswith("•••• "))
+        self.assertEqual(ids(history(station_id=other_station)["past"]), [])
+        self.call(f"/operator/bookings/{foreign}", operator, expected=404)
+        self.assertEqual(ids(self.call(path, other["token"])["past"]), [str(foreign)])
+        self.assertEqual(len(self.call(f"/operator/bookings?station_id={station_id}", operator)), 100)
 
 
 if __name__ == "__main__":

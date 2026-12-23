@@ -6,6 +6,8 @@ import { BookingDateFilters, BookingStatusFilter, HistoryFilterActions, searchVa
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { CancelBooking } from "./cancel-booking";
 
+const path = "/operator/bookings";
+
 export default async function OperatorBookings({ searchParams }: { searchParams: Promise<HistorySearch> }) {
   const { account, token } = await requireWorkspace("operator");
   const search = await searchParams;
@@ -17,28 +19,28 @@ export default async function OperatorBookings({ searchParams }: { searchParams:
   const paymentStatus = searchValue(search.payment_status);
   const complaintStatus = searchValue(search.complaint_status);
   const sort = searchValue(search.sort);
-  const filters = query({ station_id: stationId, charger_id: chargerId, status, from_date: fromDate, to_date: toDate,
-    payment_status: paymentStatus, complaint_status: complaintStatus, sort: sort === "newest" ? undefined : sort });
+  const filters = { station_id: stationId, charger_id: chargerId, status, from_date: fromDate, to_date: toDate,
+    payment_status: paymentStatus, complaint_status: complaintStatus, sort: sort === "newest" ? undefined : sort };
+  const pages = { ...filters, upcoming_cursor: searchValue(search.upcoming_cursor), past_cursor: searchValue(search.past_cursor) };
+  const hasFilters = Boolean(query(filters));
   const [stations, result] = await Promise.all([
     api<Station[]>("/api/v1/operator/stations", {}, token),
-    api<Schema["OperatorBookingView"][]>(`/api/v1/operator/bookings${filters}`, {}, token)
-      .then((bookings) => ({ bookings, filterError: undefined }))
+    api<Schema["OperatorBookingHistory"]>(`/api/v1/operator/bookings/history${query(pages)}`, {}, token)
+      .then((history) => ({ history, filterError: undefined }))
       .catch((error: unknown) => {
         if (!(error instanceof ApiError) || error.status !== 422) throw error;
-        return { bookings: [], filterError: error.message };
+        return { history: undefined, filterError: error.message };
       }),
   ]);
-  const { bookings, filterError } = result;
-  const now = Date.now();
-  const upcoming = bookings.filter((booking) => booking.status === "confirmed" && new Date(booking.ends_at).getTime() > now);
-  if (sort !== "oldest") upcoming.reverse();
-  const past = bookings.filter((booking) => booking.status !== "confirmed" || new Date(booking.ends_at).getTime() <= now);
+  const { history, filterError } = result;
+  const upcoming = history?.upcoming.bookings ?? [];
+  const past = history?.past.bookings ?? [];
   return (
     <>
       <WorkspaceHeader account={account} active="/operator/bookings" />
       <main className="flow-page standard-width">
         <div className="flow-heading"><h1>Bookings &amp; Session History</h1></div>
-        <form className="surface roomy history-filters" aria-label="Filter sessions">
+        <form action={path} className="surface roomy history-filters" aria-label="Filter sessions">
           <div className="history-filter-fields">
             <label className="field-label">Station
               <select className="field" name="station_id" defaultValue={stationId ?? ""}>
@@ -77,12 +79,12 @@ export default async function OperatorBookings({ searchParams }: { searchParams:
               </select>
             </label>
           </div>
-          <HistoryFilterActions resetHref="/operator/bookings" />
+          <HistoryFilterActions resetHref={path} />
           {filterError && <p className="form-error" role="alert">{filterError}</p>}
         </form>
-        {!filterError && <><section>
-          <h2>Current &amp; Upcoming Bookings ({upcoming.length})</h2>
-          {!upcoming.length && <p className="surface roomy muted">{filters ? "No current or upcoming bookings match these filters." : "No upcoming confirmed bookings."}</p>}
+        {history && <><section id="upcoming-bookings">
+          <h2>Current &amp; Upcoming Bookings</h2>
+          {!upcoming.length && <p className="surface roomy muted">{hasFilters ? "No current or upcoming bookings match these filters." : "No upcoming confirmed bookings on this page."}</p>}
           <ul className="operator-booking-grid">
             {upcoming.map((booking) => <li key={booking.id} className="surface roomy operator-booking">
               <div className="card-heading"><h3>{booking.station_name}</h3><span className="badge green">Confirmed</span></div>
@@ -98,8 +100,9 @@ export default async function OperatorBookings({ searchParams }: { searchParams:
               <CancelBooking bookingId={booking.id} />
             </li>)}
           </ul>
+          <HistoryPages filterValues={pages} cursorKey="upcoming_cursor" next={history.upcoming.next_cursor} />
         </section>
-        <section className="past-bookings"><h2>Past Bookings</h2>
+        <section id="past-bookings" className="past-bookings"><h2>Past Bookings</h2>
           {past.length ? <div className="surface table-scroll"><table>
             <thead><tr><th>Station &amp; slot</th><th>Driver &amp; vehicle</th><th>Payment</th><th>Booking</th><th>Complaint</th><th>Details</th></tr></thead>
             <tbody>{past.map((booking) => <tr key={booking.id}>
@@ -110,9 +113,25 @@ export default async function OperatorBookings({ searchParams }: { searchParams:
               <td>{booking.complaint_status ? titleCase(booking.complaint_status) : "—"}</td>
               <td><Link className="outline-button" href={`/operator/bookings/${booking.id}`}>View booking</Link></td>
             </tr>)}</tbody>
-          </table></div> : <p className="surface roomy muted">{filters ? "No past bookings match these filters." : "No past bookings."}</p>}
+          </table></div> : <p className="surface roomy muted">{hasFilters ? "No past bookings match these filters." : "No past bookings on this page."}</p>}
+          <HistoryPages filterValues={pages} cursorKey="past_cursor" next={history.past.next_cursor} />
         </section></>}
       </main>
     </>
   );
+}
+
+function HistoryPages({ filterValues, cursorKey, next }: {
+  filterValues: Record<string, string | undefined>;
+  cursorKey: "upcoming_cursor" | "past_cursor";
+  next: string | null;
+}) {
+  const upcoming = cursorKey === "upcoming_cursor";
+  const anchor = upcoming ? "#upcoming-bookings" : "#past-bookings";
+  const current = filterValues[cursorKey];
+  if (!current && !next) return null;
+  return <nav className="inline-form" aria-label={upcoming ? "Upcoming booking pages" : "Past booking pages"}>
+    {current && <Link className="outline-button" href={path + query({ ...filterValues, [cursorKey]: undefined }) + anchor}>First page</Link>}
+    {next && <Link className="outline-button" href={path + query({ ...filterValues, [cursorKey]: next }) + anchor}>Next page</Link>}
+  </nav>;
 }
