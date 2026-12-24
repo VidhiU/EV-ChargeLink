@@ -38,6 +38,10 @@ export default async function OperatorBookingDetails({ params }: { params: Promi
               <div><dt>Charger</dt><dd>{booking.charger_type} · {booking.connector_type} · {booking.power_kw} kW</dd></div>
               <div><dt>Driver</dt><dd>{booking.driver_first_name} ({booking.driver_phone_masked})</dd></div>
               <div><dt>Vehicle</dt><dd>{booking.vehicle} · {booking.vehicle_registration}</dd></div>
+              {booking.vehicle_battery_kwh != null && <div><dt>Vehicle battery</dt><dd>{booking.vehicle_battery_kwh} kWh</dd></div>}
+              {(booking.vehicle_max_ac_kw != null || booking.vehicle_max_dc_kw != null) && <div><dt>Vehicle charging limits</dt><dd>
+                {[booking.vehicle_max_ac_kw != null ? `AC ${booking.vehicle_max_ac_kw} kW` : null,
+                  booking.vehicle_max_dc_kw != null ? `DC ${booking.vehicle_max_dc_kw} kW` : null].filter(Boolean).join(" · ")}</dd></div>}
             </dl>
             {booking.cancellation_reason && <p className="muted">Cancellation reason · {booking.cancellation_reason}</p>}
             {canCancel && <CancelBooking bookingId={booking.id} />}

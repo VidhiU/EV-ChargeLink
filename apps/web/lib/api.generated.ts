@@ -1523,6 +1523,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/driver/geocode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search Places */
+        post: operations["search_places_api_v1_driver_geocode_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/station-photos/{photo_id}": {
         parameters: {
             query?: never;
@@ -1878,6 +1895,11 @@ export interface components {
             latitude: number;
             /** Longitude */
             longitude: number;
+            /** Feature Type */
+            feature_type?: string | null;
+            bounds?: components["schemas"]["PlaceBounds"] | null;
+            /** Area Label */
+            area_label?: string | null;
         };
         /** AddressSearch */
         AddressSearch: {
@@ -2082,6 +2104,8 @@ export interface components {
             required_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
             /** Checks */
             checks: components["schemas"]["EvidenceCheck"][];
+            /** Technical Checks */
+            technical_checks: components["schemas"]["TechnicalCheck"][];
             /** Photos */
             photos: components["schemas"]["GalleryPhoto"][];
         };
@@ -2182,6 +2206,12 @@ export interface components {
             vehicle: string;
             /** Vehicle Registration */
             vehicle_registration: string;
+            /** Vehicle Battery Kwh */
+            vehicle_battery_kwh?: number | null;
+            /** Vehicle Max Ac Kw */
+            vehicle_max_ac_kw?: number | null;
+            /** Vehicle Max Dc Kw */
+            vehicle_max_dc_kw?: number | null;
             /**
              * Starts At
              * Format: date-time
@@ -2854,6 +2884,12 @@ export interface components {
             vehicle: string;
             /** Vehicle Registration */
             vehicle_registration: string;
+            /** Vehicle Battery Kwh */
+            vehicle_battery_kwh?: number | null;
+            /** Vehicle Max Ac Kw */
+            vehicle_max_ac_kw?: number | null;
+            /** Vehicle Max Dc Kw */
+            vehicle_max_dc_kw?: number | null;
             /**
              * Starts At
              * Format: date-time
@@ -3126,6 +3162,12 @@ export interface components {
             vehicle: string;
             /** Vehicle Registration */
             vehicle_registration: string;
+            /** Vehicle Battery Kwh */
+            vehicle_battery_kwh?: number | null;
+            /** Vehicle Max Ac Kw */
+            vehicle_max_ac_kw?: number | null;
+            /** Vehicle Max Dc Kw */
+            vehicle_max_dc_kw?: number | null;
             /**
              * Starts At
              * Format: date-time
@@ -3228,6 +3270,12 @@ export interface components {
             vehicle: string;
             /** Vehicle Registration */
             vehicle_registration: string;
+            /** Vehicle Battery Kwh */
+            vehicle_battery_kwh?: number | null;
+            /** Vehicle Max Ac Kw */
+            vehicle_max_ac_kw?: number | null;
+            /** Vehicle Max Dc Kw */
+            vehicle_max_dc_kw?: number | null;
             /**
              * Starts At
              * Format: date-time
@@ -3487,6 +3535,34 @@ export interface components {
             /** Cancelled By Role */
             cancelled_by_role?: string | null;
         };
+        /** PlaceBounds */
+        PlaceBounds: {
+            /** West */
+            west: number;
+            /** South */
+            south: number;
+            /** East */
+            east: number;
+            /** North */
+            north: number;
+        };
+        /** PlaceMatch */
+        PlaceMatch: {
+            /** Label */
+            label: string;
+            /** Latitude */
+            latitude: number;
+            /** Longitude */
+            longitude: number;
+            bounds: components["schemas"]["PlaceBounds"];
+            /** Approximate */
+            approximate: boolean;
+            /**
+             * Landmark
+             * @default false
+             */
+            landmark: boolean;
+        };
         /** PlatformSettings */
         PlatformSettings: {
             /** Commission Bps */
@@ -3646,6 +3722,8 @@ export interface components {
             required_documents?: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
             /** Checks */
             checks?: components["schemas"]["EvidenceCheck"][];
+            /** Technical Checks */
+            technical_checks?: components["schemas"]["TechnicalCheck"][];
             /** Photos */
             photos?: components["schemas"]["GalleryPhoto"][];
         };
@@ -3891,6 +3969,26 @@ export interface components {
              */
             id: string;
         };
+        /** TechnicalCheck */
+        TechnicalCheck: {
+            /**
+             * Check Type
+             * @enum {string}
+             */
+            check_type: "connector_mode" | "power_range" | "hourly_rate" | "duplicate_location" | "duplicate_gallery";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pass" | "manual" | "not_available";
+            /**
+             * Risk
+             * @enum {string}
+             */
+            risk: "low" | "medium" | "high";
+            /** Explanation */
+            explanation: string;
+        };
         /** TestPaymentInput */
         TestPaymentInput: {
             /**
@@ -4114,6 +4212,8 @@ export interface components {
             findings: string[];
             /** Checks */
             checks: components["schemas"]["EvidenceCheck"][];
+            /** Technical Checks */
+            technical_checks: components["schemas"]["TechnicalCheck"][];
             /** Required Documents */
             required_documents: (("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample")[];
             /** Documents */
@@ -4901,6 +5001,10 @@ export interface operations {
                 latitude?: number | null;
                 longitude?: number | null;
                 radius_km?: number | null;
+                south?: number | null;
+                north?: number | null;
+                west?: number | null;
+                east?: number | null;
             };
             header?: never;
             path?: never;
@@ -7651,6 +7755,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AddressMatch"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_places_api_v1_driver_geocode_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddressSearch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceMatch"][];
                 };
             };
             /** @description Validation Error */

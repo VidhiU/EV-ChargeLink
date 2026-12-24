@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from app.auth import CurrentAccount, Operator, require_development
 from app.database import Connection, Db, Row
+from app.listing_checks import TECHNICAL_POLICY
 
 router = APIRouter(tags=["verification evidence"])
 
@@ -182,13 +183,13 @@ def capture_verifications(db: Connection, operator_id: UUID, revisions: list[tup
     for target, revision_id in revisions:
         required = policy.station_documents if target == "station" else policy.charger_documents
         snapshot = {**rules, "required_documents": [*policy.required_documents, *required],
-                    "prior_approval_count": prior, "batch_charger_count": charger_count}
+                    "prior_approval_count": prior, "batch_charger_count": charger_count, "technical_policy": TECHNICAL_POLICY}
         if target == "station" and gallery_review_required:
             snapshot["gallery_review_required"] = True
         verification = uuid4()
         db.execute("""
             INSERT INTO listing_verifications (id, station_revision_id, charger_revision_id, rules_snapshot, model_version)
-            VALUES (%s,%s,%s,%s,'synthetic-fixture-v2')
+            VALUES (%s,%s,%s,%s,'synthetic-fixture-v2+listing-rules-v1')
         """, (verification, revision_id if target == "station" else None, revision_id if target == "charger" else None,
               Jsonb(snapshot)))
         db.execute("""
@@ -216,6 +217,8 @@ def operator_verification_findings(row: Row) -> list[str]:
         findings.append("One or more required documents are missing.")
     if "duplicate" in check_outcomes:
         findings.append("Duplicate evidence requires manual review.")
+    if any(check["outcome"] == "manual" for check in row.get("technical_checks", [])):
+        findings.append("Listing specifications, location or gallery evidence require manual review.")
     if rules.get("prior_approval_count", 0) < rules.get("prior_approvals", 1):
         findings.append("The operator has not met the minimum prior approvals.")
     if rules.get("batch_charger_count", 1) > rules.get("max_auto_chargers", 1):

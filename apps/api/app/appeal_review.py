@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, Validat
 from app.auth import Admin
 from app.database import Db
 from app.evidence import DocumentType, EvidenceCheck, EvidenceFile
+from app.listing_checks import TechnicalCheck
 from app.listings import TARGET, attach_review_evidence
 from app.schemas import GalleryPhoto
 from app.verification import REJECTION_SOURCE
@@ -58,6 +59,7 @@ class AppealReviewDetail(AppealQueueItem):
     operator_documents: list[EvidenceFile]
     required_documents: list[DocumentType]
     checks: list[EvidenceCheck]
+    technical_checks: list[TechnicalCheck]
     photos: list[GalleryPhoto]
 
 
@@ -112,6 +114,7 @@ def appeal_detail(appeal_id: UUID, _: Admin, db: Db) -> AppealReviewDetail:
         END AS details,
         v.id AS verification_id, v.outcome AS verification_outcome, v.model_version, v.confidence, v.risk,
         coalesce(v.findings, '[]'::jsonb) AS findings, coalesce(v.checks, '[]'::jsonb) AS checks,
+        coalesce(v.technical_checks, '[]'::jsonb) AS technical_checks,
         coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents
     """ + APPEAL_SOURCE + """
         LEFT JOIN accounts rejector ON rejector.id = d.admin_id

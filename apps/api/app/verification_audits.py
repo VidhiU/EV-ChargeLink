@@ -8,6 +8,7 @@ from app.auth import Admin
 from app.database import Db
 from app.evidence import DocumentType, EvidenceCheck, EvidenceFile
 from app.events import audit
+from app.listing_checks import TechnicalCheck
 from app.listings import TARGET, attach_review_evidence
 from app.operations import Remark
 from app.schemas import GalleryPhoto
@@ -44,6 +45,7 @@ class VerificationSampleDetail(VerificationSample):
     risk: str | None
     findings: list[str]
     checks: list[EvidenceCheck]
+    technical_checks: list[TechnicalCheck]
     required_documents: list[DocumentType]
     documents: list[EvidenceFile]
     operator_documents: list[EvidenceFile]
@@ -110,7 +112,7 @@ def verification_samples(_: Admin, db: Db, status: Literal["pending", "completed
 def verification_sample(sample_id: UUID, _: Admin, db: Db) -> VerificationSampleDetail:
     row = db.execute("SELECT " + SAMPLE_COLUMNS + """,
         coalesce(sr.is_published, cr.is_published) AND s.availability_status <> 'closed' AS can_revoke,
-        v.model_version, v.confidence, v.risk, v.findings, v.checks,
+        v.model_version, v.confidence, v.risk, v.findings, v.checks, v.technical_checks,
         coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents,
         reviewer.display_name AS reviewer_name, a.reviewed_at, a.reason AS audit_reason
     """ + SAMPLE_SOURCE + " AND v.id = %s", (sample_id,)).fetchone()

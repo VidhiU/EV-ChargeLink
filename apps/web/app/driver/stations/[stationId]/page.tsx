@@ -10,6 +10,7 @@ import { WorkflowForm } from "@/app/workflow-form";
 import { holdBooking } from "@/app/booking-actions";
 import { driverTool } from "@/app/operations-actions";
 import { StationGallery } from "../../station-gallery";
+import { DiscoveryVehicleSelect } from "../../discovery-vehicle-select";
 
 const stationGallery = [230, 230, 236, 230];
 
@@ -72,6 +73,8 @@ export default async function DriverStationPage({ params, searchParams }: {
             <h1>{station.name}</h1>
             <p className="muted">{station.location}{station.station_type === "private" && " · Exact location after confirmation"}</p>
             <p className="muted">{station.rating != null ? `★ ${station.rating.toFixed(1)} · ${station.review_count} reviews` : "No reviews yet"}</p>
+            {station.station_type === "authorized" && <Link className="outline-button"
+              href={`https://www.google.com/maps/dir/?api=1&destination=${station.latitude},${station.longitude}`}>Get directions</Link>}
             <WorkflowForm action={driverTool}><input type="hidden" name="id" value={station.id} />
               <input type="hidden" name="action" value={saved ? "unfavorite" : "favorite"} />
               <button className="outline-button" aria-pressed={saved}><span aria-hidden="true">{saved ? "♥" : "♡"}</span> {saved ? "Remove favorite" : "Save to favorites"}</button>
@@ -91,6 +94,7 @@ export default async function DriverStationPage({ params, searchParams }: {
                   <strong>Bay {String(i + 1).padStart(2, "0")}</strong>
                   <span className="badge subtle">{bay.connector_type}</span>
                   <small>{bay.charger_type} · {bay.power_kw} kW</small>
+                  <small>{rupees(bay.price_per_hour_paise)} / hour</small>
                 </Link>
               ))}
             </div>
@@ -112,6 +116,12 @@ export default async function DriverStationPage({ params, searchParams }: {
           </section>
           <section className="surface roomy booking-summary">
             <h2>Booking Summary</h2>
+            {vehicle && vehicles.length > 1 && <form aria-label="Choose charging vehicle">
+              <input type="hidden" name="date" value={date} />
+              <label className="field-label" htmlFor="discovery-vehicle">Charging vehicle
+                <DiscoveryVehicleSelect vehicles={vehicles} selectedId={vehicle.id} />
+              </label>
+            </form>}
             {vehicle && <div className="tinted-panel"><small>Paired vehicle</small><strong>{vehicle.make} {vehicle.model}</strong>
               <p>{vehicle.registration_number} · {vehicle.connector_type}</p></div>}
             <p className="price-line"><span>One-hour reservation</span><strong>{rupees(charger.price_per_hour_paise)}</strong></p>

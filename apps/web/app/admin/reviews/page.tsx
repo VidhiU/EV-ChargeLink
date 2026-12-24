@@ -5,7 +5,7 @@ import type { Schema } from "@/lib/contracts";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { WorkflowForm } from "@/app/workflow-form";
 import { decideReview } from "@/app/booking-actions";
-import { EvidenceDocuments } from "@/app/evidence-ui";
+import { EvidenceDocuments, TechnicalChecks } from "@/app/evidence-ui";
 import { GalleryPreviews } from "@/app/gallery-photos";
 import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { Empty } from "@/app/operations-ui";
@@ -73,6 +73,7 @@ async function PendingSubmissions({ token, selected, q }: { token: string; selec
             <dt>{label}</dt><dd>{detail}</dd>
           </div>)}
         </dl>
+        <TechnicalChecks checks={item.technical_checks} />
         {item.target === "station" && <section className="stack-list">
           <h3>Proposed driver gallery</h3>
           {item.photos?.length ? <>

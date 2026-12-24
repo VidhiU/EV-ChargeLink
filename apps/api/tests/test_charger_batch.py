@@ -9,6 +9,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -25,6 +26,7 @@ from psycopg.types.json import Jsonb
 from app.auth import password_hash
 from app.database import connect
 from app.migrate import migrate
+from app.provision_admin import provision_admin
 from app.seed import demo_id, seed
 from app.verification import run_verification
 
@@ -35,8 +37,10 @@ def proof(kind, reference):
 
 
 def station(name):
+    digest = sha256(name.encode()).digest()
     return {"name": name, "station_type": "authorized", "address": "Sample address", "public_area": name,
-            "latitude": 18.51, "longitude": 73.81,
+            "latitude": round(18.6 + int.from_bytes(digest[:4], "big") % 100000 / 1_000_000, 6),
+            "longitude": round(73.9 + int.from_bytes(digest[4:8], "big") % 100000 / 1_000_000, 6),
             "documents": [proof("setup_photo", f"{name}-setup"), proof("installation_photo", f"{name}-install")]}
 
 
@@ -123,6 +127,7 @@ class ChargerBatchTests(unittest.TestCase):
                             self.check_withdrawal_review_history()
                             self.check_operator_booking_history()
                             self.check_driver_booking_history()
+                            self.check_technical_verification()
                             self.check_account_security()
                         finally:
                             server.terminate()
@@ -1099,6 +1104,72 @@ class ChargerBatchTests(unittest.TestCase):
         self.assertNotIn("bookings", detail)
         self.assertEqual(len(self.call(f"/admin/accounts/{driver_id}", admin)["bookings"]), 100)
 
+    def check_technical_verification(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("admin", "operator", "driver")}
+        admin, operator, driver = (tokens[role] for role in ("admin", "operator", "driver"))
+        settings = self.call("/admin/verification/settings", admin)
+        self.call("/admin/verification/settings", admin, {**settings, "auto_decisions": True, "audit_percent": 0,
+                  "required_authorized_documents": [], "operator_explanation_detail": "summary", "max_auto_chargers": 3}, method="PUT")
+        station_id = str(demo_id("station"))
+        station_path = f"/operator/stations/{station_id}"
+        day = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
+        bad = {**charger("technical-bad", 120, 1_500_000, day.weekday()), "charger_type": "AC", "connector_type": "CHAdeMO"}
+        good = charger("technical-good", 50, 50000, day.weekday())
+        bad_id, good_id = self.call(station_path + "/chargers/batch", operator, {"chargers": [bad, good]}, expected=201)["ids"]
+        with connect() as db:
+            pending = db.execute("SELECT count(*) AS count FROM listing_verifications WHERE outcome = 'pending'").fetchone()["count"]
+        self.verify(pending)
+        listing = next(row for row in self.call("/operator/stations", operator) if row["id"] == station_id)
+        revisions = {row["id"]: row["revision_id"] for row in listing["chargers"]}
+        review = next(row for row in self.call("/admin/reviews", admin) if row["id"] == revisions[bad_id])
+        self.assertEqual(review["verification_outcome"], "manual")
+        self.assertCountEqual([check["check_type"] for check in review["technical_checks"] if check["outcome"] == "manual"],
+                              ["connector_mode", "hourly_rate", "power_range"])
+        visible = {bay["id"] for bay in self.call(f"/driver/stations/{station_id}", driver)["chargers"]}
+        self.assertIn(good_id, visible)
+        self.assertNotIn(bad_id, visible)
+        evidence = next(row for row in self.call(station_path + "/evidence", operator) if row["id"] == revisions[bad_id])
+        self.assertIn("Listing specifications, location or gallery evidence require manual review.", evidence["findings"])
+        records = self.call("/admin/verification", admin)
+        approved = next(row for row in records if row["charger_revision_id"] == revisions[good_id])
+        self.assertEqual([check["outcome"] for check in approved["technical_checks"]], ["pass", "pass", "pass"])
+
+        customer = self.call("/auth/driver/signup", payload={"display_name":"Snapshot Driver", "email":"vehicle-snapshot@example.test",
+                             "password":"sample-driver-password"}, expected=201)["token"]
+        vehicle_fields = {"make":"Sample", "model":"EV", "registration_number":"TEST-SNAPSHOT", "connector_type":"CCS2",
+                          "battery_kwh":48, "max_ac_kw":7.2, "max_dc_kw":80, "is_default":True}
+        vehicle = self.call("/driver/vehicles", customer, vehicle_fields, expected=201)
+        slots = self.call(f"/driver/chargers/{good_id}/slots?day={day}", customer)
+        booking = self.call("/driver/bookings", customer, {"charger_id":good_id, "vehicle_id":vehicle["id"],
+                            "starts_at":slots[0]["starts_at"], "request_id":str(uuid4())}, expected=201)
+        self.assertEqual((booking["vehicle_battery_kwh"], booking["vehicle_max_ac_kw"], booking["vehicle_max_dc_kw"]), (48, 7.2, 80))
+        self.call(f"/driver/vehicles/{vehicle['id']}", customer, {**vehicle_fields, "battery_kwh":60, "max_dc_kw":100}, method="PATCH")
+        old_booking = self.call(f"/driver/bookings/{booking['id']}", customer)
+        self.assertEqual((old_booking["vehicle_battery_kwh"], old_booking["vehicle_max_dc_kw"]), (48, 80))
+        self.assertTrue(any("held until" in row["message"] and "IST" in row["message"] for row in self.call("/notifications", customer)))
+
+        newcomer = self.call("/auth/operator/signup", payload={"display_name":"Technical Reviewer", "company":"Verification Test",
+                             "operator_type":"authorized", "email":"technical-operator@example.test", "password":"sample-operator-password"}, expected=201)["token"]
+        first_id = self.call("/operator/stations", newcomer, {"station":station("TechnicalFirst"),
+                             "chargers":[charger("technical-first", 30, 30000, 0)]}, expected=201)["id"]
+        self.verify(2)
+        first_station = next(row for row in self.call("/operator/stations", newcomer) if row["id"] == first_id)
+        self.call(f"/admin/reviews/station/{first_station['revision_id']}", admin, {"action":"approve"}, expected=204)
+        copied = {**station("TechnicalDuplicate"), "latitude":listing["latitude"], "longitude":listing["longitude"], "photos":[photo(1,"red")]}
+        duplicate_id = self.call("/operator/stations", newcomer, {"station":copied,
+                                 "chargers":[charger("technical-duplicate", 30, 30000, 0)]}, expected=201)["id"]
+        self.verify(2)
+        duplicate = next(row for row in self.call("/operator/stations", newcomer) if row["id"] == duplicate_id)
+        review = next(row for row in self.call("/admin/reviews", admin) if row["id"] == duplicate["revision_id"])
+        self.assertEqual(review["verification_outcome"], "manual")
+        self.assertEqual({check["check_type"] for check in review["technical_checks"] if check["outcome"] == "manual"},
+                         {"duplicate_location", "duplicate_gallery"})
+        self.assertEqual(self.call("/driver/stations?place=TechnicalDuplicate", driver), [])
+        trail = self.call("/admin/audit/history?" + urlencode({"target_id":duplicate["revision_id"], "source":"ai"}), admin)["entries"]
+        self.assertTrue(any(event["data"].get("technical_checks") for event in trail))
+
     def check_account_security(self):
         old_password, new_password = "sample-security-password", "updated-security-password"
         user_agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0 Safari/537.36"
@@ -1118,10 +1189,18 @@ class ChargerBatchTests(unittest.TestCase):
         self.call("/auth/operator/signup", payload={"display_name": "Security Operator", "company": "Security test",
                   "operator_type": "authorized", "email": "security-operator@example.test", "password": old_password}, expected=201)
         with connect() as db:
-            db.execute("""
-                INSERT INTO accounts (id, role, display_name, email, password_hash)
-                VALUES (%s, 'admin', 'Security Admin', 'security-admin@example.test', %s)
-            """, (uuid4(), password_hash.hash(old_password)))
+            provisioned = provision_admin(db, email="Security-Admin@example.test", display_name="Security Admin", password=old_password)
+            saved = db.execute("SELECT role, email, demo_only, password_hash FROM accounts WHERE id = %s", (provisioned,)).fetchone()
+            self.assertEqual((saved["role"], saved["email"], saved["demo_only"]), ("admin", "security-admin@example.test", False))
+            self.assertTrue(password_hash.verify(old_password, saved["password_hash"]))
+            self.assertNotEqual(saved["password_hash"], old_password)
+            for email in ("security-admin@example.test", "security-driver@example.test", "admin@chargelink.test"):
+                with self.assertRaises(ValueError):
+                    provision_admin(db, email=email, display_name="Duplicate", password=old_password)
+            with self.assertRaises(ValueError):
+                provision_admin(db, email="invalid-admin@example.test", display_name="Invalid", password="short")
+            self.assertIsNotNone(db.execute("SELECT 1 FROM audit_log WHERE action = 'admin_account_provisioned' AND target_id = %s",
+                                           (provisioned,)).fetchone())
 
         def login(role, password=old_password, expected=200):
             return self.call("/auth/password", payload={"role": role, "email": f"security-{role}@example.test",

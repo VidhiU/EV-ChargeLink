@@ -78,6 +78,9 @@ class BookingView(BaseModel):
     power_kw: float
     vehicle: str
     vehicle_registration: str
+    vehicle_battery_kwh: float | None = None
+    vehicle_max_ac_kw: float | None = None
+    vehicle_max_dc_kw: float | None = None
     starts_at: datetime
     ends_at: datetime
     hold_expires_at: datetime
@@ -258,11 +261,19 @@ def discover_stations(
     latitude: Annotated[float | None, Query(ge=-90, le=90)] = None,
     longitude: Annotated[float | None, Query(ge=-180, le=180)] = None,
     radius_km: Annotated[float | None, Query(gt=0, le=100)] = None,
+    south: Annotated[float | None, Query(ge=-90, le=90)] = None,
+    north: Annotated[float | None, Query(ge=-90, le=90)] = None,
+    west: Annotated[float | None, Query(ge=-180, le=180)] = None,
+    east: Annotated[float | None, Query(ge=-180, le=180)] = None,
 ) -> list[PublicStation]:
     if minimum_kw is not None and maximum_kw is not None and minimum_kw > maximum_kw:
         raise HTTPException(422, "Minimum power must be less than maximum power.")
     if (latitude is None) != (longitude is None) or (radius_km is not None and latitude is None):
         raise HTTPException(422, "Provide both latitude and longitude to search nearby.")
+    has_bounds = any(value is not None for value in (south, north, west, east))
+    if has_bounds and (south is None or north is None or west is None or east is None
+                       or south >= north or west == east or radius_km is not None):
+        raise HTTPException(422, "Provide valid place bounds without a nearby search radius.")
     vehicle = vehicle_for(db, driver["id"], vehicle_id)
     # Calculate distance from the same public coordinates that appear on the map.
     # Exact private station coordinates are only used for authorized booking details.
@@ -285,13 +296,19 @@ def discover_stations(
                 ))) END AS distance_km
             FROM filtered
         )
-        SELECT * FROM distances WHERE distance_km IS NULL OR distance_km <= %(radius_km)s
+        SELECT * FROM distances
+        WHERE (NOT %(has_bounds)s OR (public_latitude BETWEEN %(south)s AND %(north)s AND (
+            (%(west)s::numeric < %(east)s::numeric AND public_longitude BETWEEN %(west)s AND %(east)s)
+            OR (%(west)s::numeric > %(east)s::numeric AND (public_longitude >= %(west)s OR public_longitude <= %(east)s))
+        )))
+          AND (%(has_bounds)s OR distance_km IS NULL OR distance_km <= %(radius_km)s)
         ORDER BY distance_km NULLS LAST, name, charger_id
     """, {
         "compatible": compatible, "connector": vehicle["connector_type"], "charger_type": charger_type,
         "station_type": station_type, "minimum_kw": minimum_kw, "maximum_kw": maximum_kw,
         "minimum_rating": minimum_rating, "facility": facility, "place": place.strip(),
         "latitude": latitude, "longitude": longitude, "radius_km": radius_km or 25,
+        "has_bounds": has_bounds, "south": south, "north": north, "west": west, "east": east,
     }).fetchall()
     if available_today:
         now = datetime.now(UTC)
@@ -423,6 +440,8 @@ def booking_view(booking: Row, *, operator: bool = False, now: datetime | None =
         station_location=data["address"] if reveal else data["public_location"],
         charger_type=data["charger_type"], connector_type=data["connector_type"], power_kw=data["power_kw"],
         vehicle=data["vehicle"], vehicle_registration=data["vehicle_registration"],
+        vehicle_battery_kwh=data.get("vehicle_battery_kwh"), vehicle_max_ac_kw=data.get("vehicle_max_ac_kw"),
+        vehicle_max_dc_kw=data.get("vehicle_max_dc_kw"),
         starts_at=booking["starts_at"], ends_at=booking["starts_at"] + HOUR, hold_expires_at=booking["hold_expires_at"],
         amount_paise=booking["amount_paise"],
         payment_status="refunded" if refund else "test_paid" if booking["confirmed_at"] else "unpaid",
@@ -500,6 +519,9 @@ def hold_slot(payload: HoldInput, driver: Driver, db: Db) -> BookingView:
         "charger_type": listing["charger_type"], "connector_type": listing["connector_type"],
         "power_kw": float(listing["power_kw"]), "vehicle": f"{vehicle['make']} {vehicle['model']}",
         "vehicle_registration": vehicle["registration_number"],
+        "vehicle_battery_kwh": float(vehicle["battery_kwh"]),
+        "vehicle_max_ac_kw": float(vehicle["max_ac_kw"]) if vehicle["max_ac_kw"] is not None else None,
+        "vehicle_max_dc_kw": float(vehicle["max_dc_kw"]) if vehicle["max_dc_kw"] is not None else None,
     })
     booking = db.execute("""
         INSERT INTO bookings (id, slot_id, driver_id, vehicle_id, request_id, amount_paise, commission_paise,
@@ -509,7 +531,8 @@ def hold_slot(payload: HoldInput, driver: Driver, db: Db) -> BookingView:
           (amount * config["commission_bps"] + 5000) // 10000,
           min(now + timedelta(minutes=config["hold_minutes"]), starts_at),
           starts_at + timedelta(hours=1 + config["escrow_hours"]), snapshot)).fetchone()
-    notify(db, driver_id, f"hold:{booking['id']}", "Your charging slot is held while you complete checkout.",
+    deadline = booking["hold_expires_at"].astimezone(IST).strftime("%d %b, %I:%M %p IST")
+    notify(db, driver_id, f"hold:{booking['id']}", f"Your charging slot is held until {deadline}. Complete checkout before then.",
            f"/driver/bookings/{booking['id']}")
     db.commit()
     return booking_view({**booking, "starts_at": starts_at})

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import type { Schema } from "@/lib/contracts";
 import type { Position } from "@/lib/driver-location";
 import { baseMapStyle, defaultMapPosition } from "@/lib/map-style";
 import { saveDriverLocation } from "../actions";
@@ -28,8 +29,10 @@ export function LocationButton({ nearbySearch = false }: { nearbySearch?: boolea
           return;
         }
         const url = new URL(window.location.href);
-        if (nearbySearch && url.searchParams.get("radius_km") === "all") {
-          url.searchParams.set("radius_km", "25");
+        if (nearbySearch && (url.searchParams.has("place") || url.searchParams.has("area") || url.searchParams.get("radius_km") === "all")) {
+          url.searchParams.delete("place");
+          url.searchParams.delete("area");
+          if (url.searchParams.get("radius_km") === "all") url.searchParams.set("radius_km", "25");
           router.replace(`${url.pathname}${url.search}`);
         } else {
           router.refresh();
@@ -57,8 +60,8 @@ export function LocationButton({ nearbySearch = false }: { nearbySearch?: boolea
   );
 }
 
-export function StationMap({ pins, locate = false, position = null, tileUrl }: {
-  pins: MapPin[]; locate?: boolean; position?: Position | null; tileUrl: string;
+export function StationMap({ pins, locate = false, position = null, searchArea = null, tileUrl }: {
+  pins: MapPin[]; locate?: boolean; position?: Position | null; searchArea?: Schema["PlaceMatch"] | null; tileUrl: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
@@ -68,11 +71,11 @@ export function StationMap({ pins, locate = false, position = null, tileUrl }: {
   useEffect(() => {
     let instance: MapLibreMap | undefined;
     let mounted = true;
-    const key = JSON.stringify([position, pins.map(({ id, longitude, latitude }) => [id, longitude, latitude])]);
+    const key = JSON.stringify([searchArea, position, pins.map(({ id, longitude, latitude }) => [id, longitude, latitude])]);
     const retained = previousView.current?.key === key ? previousView.current : null;
     import("maplibre-gl").then(({ Map, Marker, NavigationControl, LngLatBounds }) => {
       if (!mounted || !container.current) return;
-      const first = position ?? pins[0] ?? defaultMapPosition;
+      const first = searchArea ?? position ?? pins[0] ?? defaultMapPosition;
       instance = new Map({
         container: container.current,
         center: retained?.center ?? [first.longitude, first.latitude],
@@ -138,7 +141,13 @@ export function StationMap({ pins, locate = false, position = null, tileUrl }: {
         new Marker({ element: group }).setLngLat([pin.longitude, pin.latitude]).addTo(instance);
         bounds.extend([pin.longitude, pin.latitude]);
       }
-      if (!retained && pins.length + (position ? 1 : 0) > 1) instance.fitBounds(bounds, { padding: 72, maxZoom: 13, duration: 0 });
+      if (!retained && searchArea) {
+        const { west, south, east, north } = searchArea.bounds;
+        const areaBounds = new LngLatBounds([west, south], [east < west ? east + 360 : east, north]);
+        instance.fitBounds(areaBounds, { padding: 48, maxZoom: 14, duration: 0 });
+      } else if (!retained && pins.length + (position ? 1 : 0) > 1) {
+        instance.fitBounds(bounds, { padding: 72, maxZoom: 13, duration: 0 });
+      }
       setFailed(false);
     }).catch(() => { if (mounted) setFailed(true); });
     return () => {
@@ -149,11 +158,11 @@ export function StationMap({ pins, locate = false, position = null, tileUrl }: {
         instance.remove();
       }
     };
-  }, [pins, position, tileUrl]);
+  }, [pins, position, searchArea, tileUrl]);
 
   return (
     <div className="discovery-map">
-      <div ref={container} className="map-canvas" aria-label="Charging station map" />
+      <div ref={container} className="map-canvas" aria-label={searchArea ? `Charging station map for ${searchArea.label}` : "Charging station map"} />
       {failed && <p className="map-message">Map unavailable. Use the station list to choose a charger.</p>}
       {favoriteError && <p className="map-message form-error" role="alert">{favoriteError}</p>}
       {locate && <div className="map-locate"><LocationButton nearbySearch /></div>}

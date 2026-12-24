@@ -132,6 +132,17 @@ export async function findStationAddress(query: string): Promise<{ results: Sche
   }
 }
 
+export async function findDriverPlaces(query: string): Promise<{ results: Schema["PlaceMatch"][]; error?: string }> {
+  const { token } = await requireWorkspace("driver");
+  try {
+    const results = await api<Schema["PlaceMatch"][]>("/api/v1/driver/geocode", json({ query }), token);
+    return { results };
+  } catch (error) {
+    return { results: [], error: error instanceof ApiError && error.status === 429
+      ? "Place search is busy. Try again in a moment." : "Place suggestions are temporarily unavailable. Try again or search station names." };
+  }
+}
+
 export async function submitStation(_: FormState, form: FormData): Promise<FormState> {
   const { token } = await requireWorkspace("operator");
   const draftId = value(form, "draft_id");

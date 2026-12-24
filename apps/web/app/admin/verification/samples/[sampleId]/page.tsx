@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { EvidenceDocuments } from "@/app/evidence-ui";
+import { EvidenceDocuments, TechnicalChecks } from "@/app/evidence-ui";
 import { GalleryPreviews } from "@/app/gallery-photos";
 import { adminTool } from "@/app/operations-actions";
 import { OperationsPage } from "@/app/operations-ui";
@@ -20,7 +20,7 @@ export default async function VerificationSamplePage({ params }: { params: Promi
     throw error;
   }
 
-  return <OperationsPage account={account} title="Sampled approval">
+  return <OperationsPage account={account} active="/admin/verification" title="Sampled approval">
     <div className="inline-form">
       <Link className="breadcrumb" href={`/admin/verification/samples${sample.audit_outcome ? "?status=completed" : ""}`}>← Sampled approvals</Link>
       <Link className="outline-button" href={`/admin/audit${query({ target_id: sample.revision_id })}`}>View audit trail</Link>
@@ -32,6 +32,7 @@ export default async function VerificationSamplePage({ params }: { params: Promi
       {sample.findings.length > 0 && <ul className="activity-list">
         {sample.findings.map((finding, index) => <li key={index}>{finding}</li>)}
       </ul>}
+      <TechnicalChecks checks={sample.technical_checks} />
       {sample.photos.length > 0 && <section>
         <h3>Gallery at approval</h3>
         <GalleryPreviews photos={sample.photos} />
