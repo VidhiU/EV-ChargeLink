@@ -79,6 +79,7 @@ class AccountDirectoryEntry(BaseModel):
     id: UUID
     display_name: str
     email: str | None
+    email_verified_at: datetime | None
     phone: str | None
     created_at: datetime
     disabled_at: datetime | None
@@ -352,7 +353,7 @@ def read_notifications(account: CurrentAccount, db: Db) -> None:
 
 
 DIRECTORY_FIELDS = """
-    a.id, a.role, a.display_name, a.email, a.phone, a.created_at, a.disabled_at,
+    a.id, a.role, a.display_name, a.email, a.email_verified_at, a.phone, a.created_at, a.disabled_at,
     o.name AS company, o.operator_type, coalesce(listings.station_count, 0) AS station_count,
     CASE WHEN a.disabled_at IS NULL THEN 'active' ELSE 'disabled' END AS account_status,
     listings.verification_status,
@@ -384,7 +385,8 @@ DIRECTORY_ACCOUNTS = """
 def account_directory(
     _: Admin, db: Db, role: Literal["driver", "operator"] = "driver", q: Annotated[str, Query(max_length=120)] = "",
     operator_type: OperatorType | None = None, verification_status: ListingVerification | None = None,
-    account_status: AccountStatus | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 200,
+    account_status: AccountStatus | None = None, email_status: Literal["verified", "unverified"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 200,
     offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
 ) -> list[AccountDirectoryEntry]:
     rows = db.execute("WITH directory AS (SELECT " + DIRECTORY_FIELDS + DIRECTORY_ACCOUNTS + """
@@ -394,9 +396,10 @@ def account_directory(
     WHERE (%(operator_type)s::text IS NULL OR operator_type = %(operator_type)s)
       AND (%(verification_status)s::text IS NULL OR verification_status = %(verification_status)s)
       AND account_status = coalesce(%(account_status)s, account_status)
+      AND (%(email_status)s::text IS NULL OR (email_verified_at IS NOT NULL) = (%(email_status)s = 'verified'))
     ORDER BY created_at DESC, id DESC LIMIT %(limit)s OFFSET %(offset)s
     """, {"role": role, "q": q.strip(), "operator_type": operator_type, "verification_status": verification_status,
-          "account_status": account_status, "limit": limit, "offset": offset})
+          "account_status": account_status, "email_status": email_status, "limit": limit, "offset": offset})
     return [AccountDirectoryEntry.model_validate(row) for row in rows]
 
 
@@ -427,7 +430,7 @@ def account_details(account_id: UUID, admin: Admin, db: Db,
             SELECT s.id, s.availability_status, s.archived_at, r.name, r.address, r.approval_status,
                    (SELECT published.id FROM station_revisions published WHERE published.station_id = s.id AND published.is_published) AS published_revision_id,
                    ARRAY(SELECT cr.id FROM charger_revisions cr JOIN chargers c ON c.id=cr.charger_id
-                         WHERE c.station_id=s.id AND c.archived_at IS NULL AND cr.is_published
+                         WHERE c.station_id=s.id AND cr.is_published
                            AND c.availability_status <> 'suspended') AS charger_approvals
             FROM stations s
             JOIN LATERAL (

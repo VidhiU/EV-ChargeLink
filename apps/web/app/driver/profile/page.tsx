@@ -3,16 +3,17 @@ import { api, requireWorkspace } from "@/lib/api";
 import type { Schema } from "@/lib/contracts";
 import { WorkflowForm } from "@/app/workflow-form";
 import { saveDriverProfile } from "@/app/booking-actions";
-import { ActiveSessions, memberSince, PasswordSecurity, ProfileAvatar, ProfileBreadcrumb, ProfileIcon, ProfilePage } from "@/app/profile-ui";
+import { ActiveSessions, EmailVerification, memberSince, PasswordSecurity, ProfileAvatar, ProfileBreadcrumb, ProfileIcon, ProfilePage } from "@/app/profile-ui";
 import { OnboardingShell } from "../onboarding-shell";
 
 const title = "Driver Profile & Settings";
 
 export default async function DriverProfile({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { account, token } = await requireWorkspace("driver");
-  const [profile, vehicles] = await Promise.all([
+  const [profile, vehicles, security] = await Promise.all([
     api<Schema["DriverProfile"]>("/api/v1/driver/profile", {}, token),
     api<Schema["VehicleSummary"][]>("/api/v1/driver/vehicles", {}, token),
+    api<Schema["AccountSecurity"]>("/api/v1/auth/security", {}, token),
   ]);
   if (!vehicles.length) return <OnboardingShell account={account} step={1}><h1>Your profile</h1>
     <p className="muted">Manage the contact information associated with your account.</p>
@@ -23,9 +24,9 @@ export default async function DriverProfile({ searchParams }: { searchParams: Pr
         defaultValue={profile.phone ?? ""} placeholder="+91" maxLength={16} /></label>
       <button className="green-button" type="submit">Continue to vehicle details →</button>
     </WorkflowForm>
+    <EmailVerification security={security} />
   </OnboardingShell>;
 
-  const security = await api<Schema["AccountSecurity"]>("/api/v1/auth/security", {}, token);
   const tab = (await searchParams).tab === "security" ? "security" : "personal";
   const vehicle = vehicles.find((item) => item.is_default) ?? vehicles[0];
   return <ProfilePage account={account} title={title} description="Manage your personal details, registered vehicles and account security."
@@ -79,6 +80,7 @@ export default async function DriverProfile({ searchParams }: { searchParams: Pr
               </div>
               <p className="muted">Your registered email is your sign-in address.</p>
             </WorkflowForm>
+            <EmailVerification security={security} />
           </section>}
       </div>
     </div>

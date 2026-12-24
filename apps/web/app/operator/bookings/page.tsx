@@ -51,10 +51,13 @@ export default async function OperatorBookings({ searchParams }: { searchParams:
             <label className="field-label">Charger
               <select className="field" name="charger_id" defaultValue={chargerId ?? ""}>
                 <option value="">All chargers</option>
-                {stations.filter((station) => station.chargers.length).map((station) =>
+                {stations.filter((station) => station.chargers.length || station.retired_chargers?.length).map((station) =>
                   <optgroup label={station.name} key={station.id}>
                     {station.chargers.map((charger, index) => <option value={charger.id} key={charger.id}>
                       Charger {index + 1} · {charger.connector_type} · {Number(charger.power_kw)} kW
+                    </option>)}
+                    {station.retired_chargers?.map((charger) => <option value={charger.id} key={charger.id}>
+                      Retired · {charger.connector_type} · {Number(charger.power_kw)} kW
                     </option>)}
                   </optgroup>)}
               </select>

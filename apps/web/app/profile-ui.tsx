@@ -55,6 +55,21 @@ export function ProfileSignOut({ label, outline = false }: { label: string; outl
   </button></form>;
 }
 
+export function EmailVerification({ security }: { security: Security }) {
+  return <div className="profile-auth-method">
+    <div><strong>Registered email</strong><p className="muted">{security.email}</p>
+      {security.email_verified_at ? <span className="badge green">Verified {istDate(security.email_verified_at)}</span> :
+        <span className="badge subtle">{security.can_change_password ? "Email unverified" : "Shared demo email"}</span>}
+      {security.can_change_password && !security.email_verified_at && !security.email_verification_available &&
+        <p className="muted">Email delivery is unavailable.</p>}
+    </div>
+    {!security.email_verified_at && security.email_verification_available && <WorkflowForm action={accountSecurityAction}>
+      <input type="hidden" name="action" value="request-email-verification" />
+      <button className="outline-button" type="submit">Send verification link</button>
+    </WorkflowForm>}
+  </div>;
+}
+
 export function PasswordSecurity({ security, operator = false }: { security: Security; operator?: boolean }) {
   return <section className="surface profile-card profile-password">
     <h2 className="profile-card-title"><ProfileIcon name={operator ? "operator-security" : "admin-security"} />
@@ -83,6 +98,7 @@ export function PasswordSecurity({ security, operator = false }: { security: Sec
     </div>
     <div className="profile-auth-method"><div><strong>Authentication method</strong><p className="muted">Email and password. Access sessions expire after eight hours.</p></div>
       <span className="badge green">JWT session</span></div>
+    <EmailVerification security={security} />
     {operator && <ProfileSignOut label="Log Out of Operator Portal" />}
   </section>;
 }

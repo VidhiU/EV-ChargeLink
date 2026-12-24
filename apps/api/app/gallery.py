@@ -37,7 +37,7 @@ class DraftGalleryPhoto(BaseModel):
     filename: str
 
 
-def normalize_photo(photo: GalleryUpload) -> bytes:
+def normalize_photo(photo: SampleProof, *, label: str = "Gallery") -> bytes:
     content = decode_proof(photo)
     try:
         with Image.open(BytesIO(content), formats=("JPEG", "PNG", "WEBP")) as source:
@@ -52,9 +52,9 @@ def normalize_photo(photo: GalleryUpload) -> bytes:
             output = BytesIO()
             clean.save(output, format="JPEG", quality=85, optimize=True)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise HTTPException(422, "Gallery photos must be valid, still JPEG, PNG or WebP images up to 20 megapixels.") from exc
+        raise HTTPException(422, f"{label} photos must be valid, still JPEG, PNG or WebP images up to 20 megapixels.") from exc
     if output.tell() > 2 * 1024 * 1024:
-        raise HTTPException(422, "Choose a smaller gallery photo.")
+        raise HTTPException(422, f"Choose a smaller {label.lower()} photo.")
     return output.getvalue()
 
 

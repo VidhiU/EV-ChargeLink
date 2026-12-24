@@ -7,16 +7,18 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from urllib.parse import quote
 
 from app.auth import Admin, CurrentAccount, Driver, Operator
 from app.bookings import IST, driver_booking
+from app.complaint_photos import ComplaintPhotoSummary, photos_by_complaint
 from app.database import Connection, Db, Row
 from app.events import audit, notify, notify_admins
 from app.evidence import SampleProof, decode_proof
-from app.listings import owned_station
-from app.schemas import AdminMoneySummary, PayoutDestination
+from app.gallery import normalize_photo
+from app.listings import REVIEW_STATES, owned_station
+from app.schemas import AdminMoneySummary, PayoutDestination, PhotoSlot
 
 router = APIRouter(tags=["operations"])
 Remark = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
@@ -35,10 +37,21 @@ class Governance(BaseModel):
     reason: Remark
 
 
+class ChargerRetirement(BaseModel):
+    reason: Remark
+
+
 class ComplaintInput(BaseModel):
     category: ComplaintCategory
     description: Remark
     photo: SampleProof | None = None
+    photos: list[SampleProof] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def attachment_input(self):
+        if self.photo and self.photos:
+            raise ValueError("Use either the single photo field or the multiple photos field.")
+        return self
 
 
 class ComplaintDecision(BaseModel):
@@ -76,6 +89,7 @@ class ComplaintRecord(BaseModel):
     assigned_to: ComplaintAssignee
     appeal_until: datetime | None
     filename: str | None
+    photos: list[ComplaintPhotoSummary]
     created_at: datetime
     driver_id: UUID
     station_name: str
@@ -243,6 +257,45 @@ def charger_pause(charger_id: UUID, status: Literal["active", "paused"], operato
     db.commit()
 
 
+@router.post("/operator/chargers/{charger_id}/retire", status_code=204)
+def retire_charger(charger_id: UUID, payload: ChargerRetirement, operator: Operator, db: Db) -> None:
+    charger = db.execute("""
+        SELECT c.id, c.station_id, c.archived_at FROM chargers c JOIN stations s ON s.id = c.station_id
+        WHERE c.id = %s AND s.operator_id = %s AND s.archived_at IS NULL FOR UPDATE OF c
+    """, (charger_id, operator["id"])).fetchone()
+    if charger is None:
+        raise HTTPException(404, "Charger not found.")
+    if charger["archived_at"] is not None:
+        return
+    if db.execute("""
+        SELECT 1 FROM charger_revisions r LEFT JOIN approval_decisions d ON d.charger_revision_id = r.id
+        LEFT JOIN listing_appeals a ON a.decision_id = d.id
+        WHERE r.charger_id = %s AND (r.approval_status = ANY(%s) OR a.status = 'requested') LIMIT 1
+    """, (charger_id, list(REVIEW_STATES))).fetchone():
+        raise HTTPException(409, "Wait for the pending charger review or appeal to finish before retiring it.")
+
+    # Checkout takes a shared listing lock before making a hold. Lock its bookings as well,
+    # so a payment that races retirement either confirms first or sees an expired hold.
+    bookings = db.execute(BOOKING_OWNER + """
+        WHERE c.id = %s AND (b.status = 'pending_payment' OR
+            (b.status = 'confirmed' AND sl.starts_at + interval '1 hour' > now()))
+        ORDER BY b.id FOR UPDATE OF b
+    """, (charger_id,)).fetchall()
+    if any(booking["status"] == "confirmed" for booking in bookings):
+        raise HTTPException(409, "Finish or cancel this charger's current and upcoming confirmed bookings before retiring it.")
+    for booking in bookings:
+        db.execute("UPDATE bookings SET status = 'expired' WHERE id = %s", (booking["id"],))
+        notify(db, booking["driver_id"], f"expired:{booking['id']}", "This charger was retired. Your unpaid hold has ended.",
+               f"/driver/bookings/{booking['id']}")
+
+    db.execute("UPDATE chargers SET archived_at = now() WHERE id = %s", (charger_id,))
+    audit(db, "charger_retired", charger_id, operator["id"], payload.reason,
+          {"station_id": str(charger["station_id"]), "expired_holds": len(bookings)})
+    notify_admins(db, f"charger:retired:{charger_id}", "An operator retired a charger.",
+                  f"/admin/accounts/{operator['id']}")
+    db.commit()
+
+
 @router.post("/admin/stations/{station_id}/governance", status_code=204)
 def govern_station(station_id: UUID, payload: Governance, admin: Admin, db: Db) -> None:
     station = db.execute("SELECT * FROM stations WHERE id = %s AND archived_at IS NULL FOR UPDATE",
@@ -278,12 +331,16 @@ def report_issue(booking_id: UUID, payload: ComplaintInput, driver: Driver, db: 
         raise HTTPException(409, "You can report an issue from the slot start until the escrow window closes.")
     if db.execute("SELECT 1 FROM complaints WHERE booking_id = %s", (booking_id,)).fetchone():
         raise HTTPException(409, "This booking already has a complaint.")
-    photo = decode_proof(payload.photo) if payload.photo else None
+    uploads = [payload.photo] if payload.photo else payload.photos
+    photos = [(photo.filename, decode_proof(photo), normalize_photo(photo, label="Complaint")) for photo in uploads]
     complaint = uuid4()
     db.execute("""
-        INSERT INTO complaints (id, booking_id, category, description, filename, attachment) VALUES (%s,%s,%s,%s,%s,%s)
-    """, (complaint, booking_id, payload.category, payload.description,
-          payload.photo.filename if payload.photo else None, photo))
+        INSERT INTO complaints (id, booking_id, category, description) VALUES (%s,%s,%s,%s)
+    """, (complaint, booking_id, payload.category, payload.description))
+    for slot, (filename, content, preview) in enumerate(photos, start=1):
+        db.execute("""
+            INSERT INTO complaint_photos (complaint_id, slot, filename, content, preview) VALUES (%s,%s,%s,%s,%s)
+        """, (complaint, slot, filename, content, preview))
     db.execute("INSERT INTO complaint_events (id, complaint_id, actor_id, action) VALUES (%s,%s,%s,'raised')",
                (uuid4(), complaint, driver["id"]))
     owner = db.execute(BOOKING_OWNER + " WHERE b.id = %s", (booking_id,)).fetchone()
@@ -293,7 +350,7 @@ def report_issue(booking_id: UUID, payload: ComplaintInput, driver: Driver, db: 
 
 
 COMPLAINT_DETAILS = """
-    SELECT q.id, q.booking_id, q.category, q.description, q.status, q.assigned_to, q.appeal_until, q.filename,
+    SELECT q.id, q.booking_id, q.category, q.description, q.status, q.assigned_to, q.appeal_until,
            q.created_at, b.driver_id, b.snapshot->>'station_name' AS station_name, t.id AS station_id, t.operator_id,
            split_part(a.display_name, ' ', 1) AS driver_first_name
     FROM complaints q JOIN bookings b ON b.id = q.booking_id JOIN accounts a ON a.id = b.driver_id
@@ -341,6 +398,10 @@ def complaint_records(db: Connection, actor: Row, *, booking_id: UUID | None = N
         row["events"] = []
         by_complaint[row["id"]] = row
     if rows:
+        photos = photos_by_complaint(db, list(by_complaint))
+        for row in rows:
+            row["photos"] = photos.get(row["id"], [])
+            row["filename"] = row["photos"][0].filename if row["photos"] else None
         for event in db.execute("""
             SELECT e.complaint_id, e.action, e.remark, e.created_at, a.role
             FROM complaint_events e JOIN accounts a ON a.id = e.actor_id
@@ -352,15 +413,23 @@ def complaint_records(db: Connection, actor: Row, *, booking_id: UUID | None = N
 
 @router.get("/complaints/{complaint_id}/photo", response_class=Response)
 def complaint_photo(complaint_id: UUID, actor: CurrentAccount, db: Db) -> Response:
+    return complaint_attachment(complaint_id, 1, actor, db)
+
+
+@router.get("/complaints/{complaint_id}/photos/{slot}", response_class=Response)
+def complaint_attachment(complaint_id: UUID, slot: PhotoSlot, actor: CurrentAccount, db: Db,
+                         preview: bool = False) -> Response:
     row = db.execute("""
-        SELECT q.filename, q.attachment FROM complaints q JOIN bookings b ON b.id = q.booking_id
+        SELECT p.filename, CASE WHEN %s THEN p.preview ELSE p.content END AS content
+        FROM complaint_photos p JOIN complaints q ON p.complaint_id = q.id JOIN bookings b ON b.id = q.booking_id
         JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id JOIN stations t ON t.id = c.station_id
-        WHERE q.id = %s AND q.attachment IS NOT NULL
-    """ + COMPLAINT_ACCESS, (complaint_id, *complaint_access(actor))).fetchone()
-    if not row:
+        WHERE q.id = %s AND p.slot = %s
+    """ + COMPLAINT_ACCESS, (preview, complaint_id, slot, *complaint_access(actor))).fetchone()
+    if not row or row["content"] is None:
         raise HTTPException(404, "Photo not found.")
-    return Response(row["attachment"], media_type="application/octet-stream", headers={
-        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(row['filename'], safe='')}",
+    disposition = "inline" if preview else f"attachment; filename*=UTF-8''{quote(row['filename'], safe='')}"
+    return Response(row["content"], media_type="image/jpeg" if preview else "application/octet-stream", headers={
+        "Content-Disposition": disposition,
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     })
 

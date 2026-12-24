@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
+from app.account_recovery import router as account_recovery_router
 from app.appeal_review import router as appeal_review_router
 from app.audit_history import router as audit_history_router
 from app.auth import Admin, CurrentAccount, Driver, Operator, router as auth_router
@@ -35,6 +36,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="ChargeLink API", version="0.2.0", max_body_size=12 * 1024 * 1024, lifespan=lifespan)
 api = APIRouter(prefix="/api/v1")
 api.include_router(auth_router)
+api.include_router(account_recovery_router)
 api.include_router(listings_router)
 api.include_router(bookings_router)
 api.include_router(operations_router)
@@ -85,7 +87,7 @@ def operator_stations(operator: Operator, db: Db) -> list[StationSummary]:
     """, (operator["id"],)).fetchall()
     by_station = defaultdict(list)
     for row in db.execute("""
-        SELECT c.id, c.station_id, c.availability_status, r.id AS revision_id, r.charger_type, r.connector_type,
+        SELECT c.id, c.station_id, c.availability_status, c.archived_at, r.id AS revision_id, r.charger_type, r.connector_type,
                r.power_kw, r.price_per_hour_paise, r.approval_status,
                (SELECT d.reason FROM approval_decisions d WHERE d.charger_revision_id = r.id
                 ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS approval_reason,
@@ -95,11 +97,13 @@ def operator_stations(operator: Operator, db: Db) -> list[StationSummary]:
         FROM chargers c JOIN LATERAL (
             SELECT * FROM charger_revisions WHERE charger_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
         ) r ON true
-        WHERE c.station_id = ANY(%s) AND c.archived_at IS NULL ORDER BY c.created_at, c.id
+        WHERE c.station_id = ANY(%s) ORDER BY c.created_at, c.id
     """, ([station["id"] for station in stations],)):
         by_station[row["station_id"]].append(ChargerSummary.model_validate(row))
     galleries = gallery_by_revision(db, [station["revision_id"] for station in stations])
-    return [StationSummary(**station, chargers=by_station[station["id"]], photos=galleries.get(station["revision_id"], []))
+    return [StationSummary(**station, chargers=[charger for charger in by_station[station["id"]] if charger.archived_at is None],
+                           retired_chargers=[charger for charger in by_station[station["id"]] if charger.archived_at is not None],
+                           photos=galleries.get(station["revision_id"], []))
             for station in stations]
 
 

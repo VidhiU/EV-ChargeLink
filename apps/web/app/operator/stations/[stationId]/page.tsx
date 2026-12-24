@@ -151,9 +151,27 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
             <ChargerRevisions stationId={station.id} charger={charger} startEdit={editChargerId === charger.id} offerProof={demo}
               awaitingReview={awaiting.has(charger.approval_status)} drafts={chargerRevisions.drafts.filter((item) => item.charger_id === charger.id)}
               draft={chargerRevisions.draft?.charger_id === charger.id ? chargerRevisions.draft : undefined} />
+            {!awaiting.has(charger.approval_status) && <details className="edit-panel">
+              <summary>Retire charger</summary>
+              <WorkflowForm action={operatorTool}>
+                <input type="hidden" name="id" value={charger.id} /><input type="hidden" name="action" value="retire-charger" />
+                <p className="muted">Retirement permanently removes this charger from availability, expires unpaid holds and preserves its session history. Finish or cancel confirmed bookings first.</p>
+                <label className="field-label">Reason<textarea name="reason" className="field" maxLength={600} required /></label>
+                <label className="checkbox-label"><input type="checkbox" required /> I confirm permanent retirement of this charger.</label>
+                <button className="outline-button" type="submit">Retire permanently</button>
+              </WorkflowForm>
+            </details>}
           </li>)}
         </ul>
       </section>
+      {Boolean(station.retired_chargers?.length) && <details className="surface roomy edit-panel">
+        <summary>Retired chargers ({station.retired_chargers?.length})</summary>
+        <ul className="activity-list">{station.retired_chargers?.map((charger) => <li key={charger.id}>
+          <div className="card-heading"><strong>{charger.connector_type} · {charger.charger_type} · {Number(charger.power_kw)} kW</strong><Status status="archived" /></div>
+          {charger.archived_at && <p className="muted">Retired {istDate(charger.archived_at)}</p>}
+          <Link className="outline-button" href={`/operator/bookings${query({ station_id: station.id, charger_id: charger.id })}`}>View session history</Link>
+        </li>)}</ul>
+      </details>}
       <ChargerAdditions stationId={station.id} draftId={chargerDraftId} token={token} offerProof={demo} />
     </div>
   );

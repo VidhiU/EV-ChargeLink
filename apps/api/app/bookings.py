@@ -9,6 +9,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, Validat
 from psycopg.types.json import Jsonb
 
 from app.auth import Driver, Operator, require_development
+from app.complaint_photos import ComplaintPhotoSummary, photos_by_complaint
 from app.database import Connection, Db, Row
 from app.events import notify
 from app.listings import owned_station
@@ -113,6 +114,7 @@ class BookingComplaintSummary(BaseModel):
     category: str
     description: str
     filename: str | None
+    photos: list[ComplaintPhotoSummary]
     created_at: datetime
 
 
@@ -469,7 +471,7 @@ BOOKING_DATE_FILTER = """
 @router.post("/driver/bookings", status_code=201)
 def hold_slot(payload: HoldInput, driver: Driver, db: Db) -> BookingView:
     driver_id = driver["id"]
-    db.execute("SELECT id FROM accounts WHERE id = %s FOR UPDATE", (driver_id,))
+    db.execute("SELECT id FROM accounts WHERE id = %s FOR NO KEY UPDATE", (driver_id,))
     prior = db.execute(BOOKING_DETAILS + " WHERE b.driver_id = %s AND b.request_id = %s",
                        (driver_id, payload.request_id)).fetchone()
     if prior:
@@ -735,7 +737,7 @@ def operator_booking_history(operator: Operator, db: Db,
 def get_operator_booking(booking_id: UUID, operator: Operator, db: Db) -> OperatorBookingDetail:
     row = db.execute("SELECT " + OPERATOR_BOOKING_COLUMNS + """,
         r.created_at AS refund_at, r.reason AS refund_reason,
-        co.id AS complaint_id, co.category, co.description, co.filename, co.created_at AS complaint_created_at,
+        co.id AS complaint_id, co.category, co.description, co.created_at AS complaint_created_at,
         coalesce((SELECT p.created_at FROM payment_attempts p
                   WHERE p.booking_id = b.id AND p.status = 'captured'), b.confirmed_at) AS paid_at
     """ + OPERATOR_BOOKING_FROM + " AND b.id = %s", (operator["id"], booking_id)).fetchone()
@@ -743,9 +745,11 @@ def get_operator_booking(booking_id: UUID, operator: Operator, db: Db) -> Operat
         raise HTTPException(404, "Booking not found.")
     complaint = None
     if row["complaint_id"] is not None:
+        photos = photos_by_complaint(db, [row["complaint_id"]]).get(row["complaint_id"], [])
         complaint = BookingComplaintSummary(
             id=row["complaint_id"], status=row["complaint_status"], category=row["category"],
-            description=row["description"], filename=row["filename"], created_at=row["complaint_created_at"],
+            description=row["description"], filename=photos[0].filename if photos else None, photos=photos,
+            created_at=row["complaint_created_at"],
         )
     return OperatorBookingDetail(
         **operator_booking_view(row).model_dump(), created_at=row["created_at"], paid_at=row["paid_at"],

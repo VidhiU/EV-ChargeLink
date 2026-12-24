@@ -11,7 +11,10 @@ export function ReportIssueForm({ bookingId }: { bookingId: string }) {
         <option key={value} value={value}>{titleCase(value)}</option>)}
     </select></label>
     <label className="field-label">Describe the issue<textarea className="field" name="description" maxLength={600} required /></label>
-    <label className="field-label">Photo (optional)<input className="field" type="file" name="photo" accept="image/*" /></label>
+    <label className="field-label">Photos (optional)
+      <input className="field" type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple />
+      <span className="muted">Up to 4 photos, 2 MB each (JPEG, PNG or WebP).</span>
+    </label>
     <button className="green-button">Submit complaint</button>
   </WorkflowForm>;
 }
