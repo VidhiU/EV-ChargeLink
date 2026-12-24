@@ -17,7 +17,7 @@ export default async function NotificationPage() {
     api<Notice[]>("/api/v1/notifications", {}, session.token),
     api<Schema["PushConfiguration"]>("/api/v1/notifications/push/configuration", {}, session.token),
   ]);
-  return <OperationsPage account={session.account} title="Notifications">
+  return <OperationsPage account={session.account} active="/account/notifications" title="Notifications">
     <PushControl publicKey={push.public_key} />
     {!rows.length && <Empty>No notifications yet.</Empty>}
     {rows.some((item) => !item.read_at) && <WorkflowForm action={readInbox}><button className="outline-button">Mark all as read</button></WorkflowForm>}

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from app.auth import DriverSignup, normalize_driver_email
+from app.auth import DriverSignup, normalize_account_email
 from app.schemas import PasswordLogin
 
 
@@ -15,7 +15,7 @@ class DriverRegistrationTests(unittest.TestCase):
                                   password="sample-password-2026")
             self.assertEqual(signup.display_name, "Sample Driver")
             self.assertEqual(signup.email, "driver.test@example.com")
-            self.assertEqual(normalize_driver_email("DRIVER.TEST@example.com"), signup.email)
+            self.assertEqual(normalize_account_email("DRIVER.TEST@example.com"), signup.email)
 
     def test_invalid_email_and_short_password(self):
         with self.assertRaises(ValidationError):

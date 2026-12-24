@@ -67,6 +67,35 @@ class NearbyDiscoveryTests(unittest.TestCase):
                     search(**filters)
                 self.assertEqual(error.exception.status_code, 422)
 
+            # Geographic discovery includes published, compatible listings by coordinates alone,
+            # including those farther than the normal 25 km nearby default.
+            in_area = listing("Unrelated text", "authorized", -40.5, 100.5)
+            far_within_area = listing("Another name", "authorized", -40.85, 100.5)
+            private_in_area = listing("Private host", "private", -40.545, 100.545)
+            listing("City name outside area", "authorized", -41.2, 100.5)
+            incompatible_in_area = listing("Wrong connector", "authorized", -40.51, 100.5, connector="Type 2")
+            listing("Paused in area", "authorized", -40.5, 100.5, active=False)
+            bounds = dict(south=-41, north=-40, west=100, east=101, latitude=-40.5, longitude=100.5)
+            def geographic_search(**filters):
+                return discover_stations(driver, db, vehicle_id=demo_id("vehicle"), **filters)
+
+            geographic = geographic_search(**bounds)
+            self.assertEqual([station.id for station in geographic], [in_area, private_in_area, far_within_area])
+            self.assertGreater(geographic[-1].distance_km, 25)
+            self.assertIn(incompatible_in_area, [station.id for station in geographic_search(**bounds, compatible=False)])
+            self.assertEqual([station.id for station in geographic_search(**bounds, station_type="private")], [private_in_area])
+            self.assertEqual(geographic_search(south=-42, north=-41.5, west=100, east=101), [])
+            self.assertEqual(geographic_search(south=-40.551, north=-40.549, west=100.549, east=100.551)[0].id, private_in_area)
+            self.assertEqual(geographic_search(south=-40.546, north=-40.544, west=100.544, east=100.546), [])
+            west_of_dateline = listing("West of dateline", "authorized", -40.5, 179.9)
+            east_of_dateline = listing("East of dateline", "authorized", -40.5, -179.9)
+            wrapped = geographic_search(south=-41, north=-40, west=179, east=-179)
+            self.assertEqual({station.id for station in wrapped}, {west_of_dateline, east_of_dateline})
+            for invalid in ({"south": -41}, {**bounds, "north": -42}, {**bounds, "east": 100}, {**bounds, "radius_km": 25}):
+                with self.subTest(invalid=invalid), self.assertRaises(HTTPException) as error:
+                    geographic_search(**invalid)
+                self.assertEqual(error.exception.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,6 +22,14 @@ Compose creates the local database, applies migrations, and seeds the demo data.
 
 Demo accounts work only in development mode. Compose binds the web and API ports to the local machine.
 
+To provision your own administrator, run from a trusted terminal once the database migrations are applied:
+
+```sh
+docker compose exec api python -m app.provision_admin --email new-admin@example.test --name "Platform Administrator"
+```
+
+Use a unique email and enter a password of at least 12 characters at the hidden prompt, then confirm it. The example `.test` address is for local development. The command stores the Argon2 hash, registers an internal admin account, and records an audit event. Existing accounts are protected from replacement. Credentials for production administrators should be entered privately when provisioning against the deployment database.
+
 ### Authentication
 
 All three roles sign in with email and password and receive a signed JWT bearer access token. Next.js keeps it in the HTTP-only session cookie. The existing PostgreSQL session record allows logout and account disabling to invalidate tokens. Tokens expire after eight hours.
@@ -39,9 +47,9 @@ To keep local sessions valid across API restarts, create an ignored `.env` file 
 3. Sign in as the driver. Find the approved station on the map or search for its public area. Pick your vehicle, charger, date, and one-hour slot. If today’s operating hours have passed, pick tomorrow.
 4. Continue to checkout and confirm a test payment. The reservation appears under **My Bookings** and the operator’s **Bookings & Slots**. The seeded Pune station is available for trying checkout directly.
 
-A separate worker expires unpaid holds, releases eligible test balances, sends in-app reminders, and processes verification fixtures. Checkout simulates capture and decline. Use **More** in each workspace for relevant payments, complaints, wallets, governance, and notifications. The map loads OpenStreetMap tiles in the browser and the station list works independently. Set `CHARGELINK_MAP_TILE_URL` to use another compatible raster tile URL.
+A separate worker expires unpaid holds, releases eligible test balances, sends in-app reminders, and processes verification fixtures. Checkout simulates capture and decline. Each workspace has five main tabs and a **More** menu for secondary pages. The account area provides profile and notification shortcuts. The map loads OpenStreetMap tiles in the browser and the station list works independently. Set `CHARGELINK_MAP_TILE_URL` to use another compatible raster tile URL.
 
-Drivers can select **Use my location** to see compatible stations ordered by straight-line distance within a selectable radius. The initial radius is 25 km. Choose **All stations** for an unrestricted place search. Operators can type a street address or landmark and select **Find on map**. The first result fills the latitude and longitude fields, and other matches can be selected. The pin can be moved or coordinates entered manually. Private station distances and map pins use an approximate public location until booking confirmation.
+Drivers can select **Use my location** to see compatible stations ordered by straight-line distance within a selectable radius. The initial radius is 25 km. Typing a city or area shows up to five Indian place suggestions from Photon. Select a suggestion to move the map and see eligible stations within its geographic bounds, even when their listing text omits the place name. For point-only and landmark matches the search area is approximate. The map centers on the chosen area even with no matching stations. Clear the search or select **Use my location** to resume nearby discovery. Operators can type a street address or landmark and select **Find on map**. The first result fills the latitude and longitude fields, and other matches can be selected. The pin can be moved or coordinates entered manually. Private station distances, area searches and map pins use an approximate public location until booking confirmation.
 
 Local address searches use the [Photon demo server](https://github.com/komoot/photon#demo-server) for occasional requests. Configure `CHARGELINK_GEOCODER_URL` with a Photon-compatible endpoint for regular or production use. For private properties, search a public landmark and adjust the pin on the map before entering the exact street address.
 
@@ -78,13 +86,13 @@ python3 scripts/configure_web_push.py --subject https://github.com/VidhiU/EV-Cha
 docker compose up -d --build --wait
 ```
 
-Open **More → Notifications** in any role and select **Enable browser notifications**. Grant the browser's permission prompt. Alerts remain enabled for the active sign-in session and can be disabled on the same page. Use a persistent signing key, a public contact URI and HTTPS in a deployed environment. The key generator keeps the private key in the ignored `.env` file.
+Select the notification bell in any role and choose **Enable browser notifications**. Grant the browser's permission prompt. Alerts remain enabled for the active sign-in session and can be disabled on the same page. Use a persistent signing key, a public contact URI and HTTPS in a deployed environment. The key generator keeps the private key in the ignored `.env` file.
 
-Use **More → My profile** or **More → Operator profile** to edit account information. Operators can select a simulated payout destination and view held, released or refunded booking earnings under **Wallet & Payouts**. Admins can open **Payments & Escrow**, **Withdrawals**, and **Users** to review these records.
+Select your profile chip to edit account information. Operators can select a simulated payout destination and view held, released or refunded booking earnings under **Wallet & Payouts**. Admins can open **Payments & Escrow** and **Withdrawals** from More, and select the **Users** tab to review these records.
 
-Open **More → Complaints** in each workspace to search by station or booking reference and filter by category, status, assigned team, or date. The lists provide 25 records per page, and each complaint includes its status history. Operators can apply the same filters within a station. Admins can follow **Review operator cancellations** to find cancelled bookings and refunded amounts, with cancellation reasons and recorded actor roles.
+Open **Complaints** in each workspace to search by station or booking reference and filter by category, status, assigned team, or date. The lists provide 25 records per page, and each complaint includes its status history. Operators can apply the same filters within a station. Admins can follow **Review operator cancellations** to find cancelled bookings and refunded amounts, with cancellation reasons and recorded actor roles.
 
-Drivers can search **My Bookings** by station, vehicle or booking reference and page through the results in either slot-date order. Admins can open a driver from **More → Users** and page through booking, payment and complaint histories independently.
+Drivers can search **My Bookings** by station, vehicle or booking reference and page through the results in either slot-date order. Admins can open a driver from **Users** and page through booking, payment and complaint histories independently.
 
 ## Development checks
 

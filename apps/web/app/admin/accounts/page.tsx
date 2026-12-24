@@ -32,7 +32,8 @@ export default async function AccountDirectory({ searchParams }: { searchParams:
   const hasNext = rows.length > pageSize;
   const start = Number(offset ?? 0);
 
-  return <OperationsPage account={account} title={isOperator ? "Operators & station governance" : "User directory"}>
+  return <OperationsPage account={account} active={isOperator ? `${path}?role=operator` : path}
+    title={isOperator ? "Operators & station governance" : "User directory"}>
     <nav className="inline-form" aria-label="Account directories">
       <Link className={isOperator ? "outline-button" : "green-button"} href={path} aria-current={isOperator ? undefined : "page"}>Drivers</Link>
       <Link className={isOperator ? "green-button" : "outline-button"} href={`${path}?role=operator`} aria-current={isOperator ? "page" : undefined}>Operators</Link>

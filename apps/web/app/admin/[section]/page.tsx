@@ -10,13 +10,13 @@ import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { ledgerFilters, loadPaymentLedger, PaymentLedger } from "@/app/payment-ledger";
 import type { HistorySearch } from "@/app/booking-history-filters";
-import { companyDocuments, documentLabel, hostDocuments } from "@/app/evidence-ui";
+import { companyDocuments, documentLabel, hostDocuments, TechnicalChecks } from "@/app/evidence-ui";
 import { AuditHistory } from "../audit-history";
 import { WithdrawalHistory } from "@/app/withdrawal-history";
 
 type Verification = { id: string; station_name: string; outcome: string; confidence: number | null; risk: string | null;
   findings: string[]; model_version: string; completed_at: string | null; sampled: boolean; checks: Schema["EvidenceCheck"][];
-  station_revision_id: string | null; charger_revision_id: string | null };
+  technical_checks: Schema["TechnicalCheck"][]; station_revision_id: string | null; charger_revision_id: string | null };
 
 export default async function AdminPage({ params, searchParams }: {
   params: Promise<{section:string}>;
@@ -26,7 +26,7 @@ export default async function AdminPage({ params, searchParams }: {
   const { account, token } = await requireWorkspace("admin");
   if (section === "appeals") {
     const rows = await api<Appeal[]>("/api/v1/admin/appeals", {}, token);
-    return <OperationsPage account={account} title="Listing appeals">
+    return <OperationsPage account={account} active="/admin/appeals" title="Listing appeals">
       <Link className="outline-button" href="/admin/reviews?view=appeals">Open appeal queue</Link>
       <AppealCards rows={rows} admin />
     </OperationsPage>;
@@ -36,7 +36,7 @@ export default async function AdminPage({ params, searchParams }: {
       api<Verification[]>("/api/v1/admin/verification", {}, token),
       api<Schema["VerificationRules"]>("/api/v1/admin/verification/settings", {}, token),
     ]);
-    return <OperationsPage account={account} title="Verification oversight">
+    return <OperationsPage account={account} active="/admin/verification" title="Verification oversight">
       <Link className="outline-button" href="/admin/verification/samples">Sampled approvals</Link>
       <section className="surface roomy"><h2>Synthetic verifier settings</h2>
         <p className="muted">Automatic decisions apply only to recognized demo fixtures. The first station, duplicate evidence and batches above the charger limit go to manual review.</p>
@@ -72,6 +72,7 @@ export default async function AdminPage({ params, searchParams }: {
         <p className="muted">{row.model_version}{row.confidence != null && ` · Confidence ${row.confidence}%`}
           {row.risk && ` · ${titleCase(row.risk)} risk`}</p>
         <ul className="activity-list">{row.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
+        <TechnicalChecks checks={row.technical_checks} />
         {row.checks?.length > 0 && <details className="edit-panel"><summary>Individual document checks ({row.checks.length})</summary>
           <ul className="activity-list">{row.checks.map((check, index) => <li key={index}>
             <div className="card-heading"><strong>{documentLabel(check.document_type)}</strong><Status status={check.outcome} /></div>
@@ -86,7 +87,7 @@ export default async function AdminPage({ params, searchParams }: {
     </OperationsPage>;
   }
   if (section === "complaints") {
-    return <OperationsPage account={account} title="Complaint oversight">
+    return <OperationsPage account={account} active="/admin/complaints" title="Complaint oversight">
       <Link className="outline-button" href="/admin/payments?cancellation=operator">Review operator cancellations</Link>
       <ComplaintHistory role="admin" token={token} search={await searchParams} path="/admin/complaints" />
     </OperationsPage>;
@@ -97,7 +98,7 @@ export default async function AdminPage({ params, searchParams }: {
       api<Schema["AdminMoneySummary"]>("/api/v1/admin/payments/summary", {}, token),
       loadPaymentLedger("admin", filters, token),
     ]);
-    return <OperationsPage account={account} title="Payments & escrow">
+    return <OperationsPage account={account} active="/admin/payments" title="Payments & escrow">
       <dl className="metrics">{[["Held in escrow", summary.held_paise], ["Commission earned", summary.commission_paise],
         ["Refunds issued", summary.refunded_paise], ["Paid out to operators", summary.paid_out_paise]].map(([label, amount]) =>
         <div className="surface roomy" key={label}><dt>{label}</dt><dd>{rupees(Number(amount))}</dd></div>)}</dl>
@@ -105,18 +106,18 @@ export default async function AdminPage({ params, searchParams }: {
     </OperationsPage>;
   }
   if (section === "withdrawals") {
-    return <OperationsPage account={account} title="Withdrawal requests">
+    return <OperationsPage account={account} active="/admin/withdrawals" title="Withdrawal requests">
       <WithdrawalHistory role="admin" search={await searchParams} token={token} />
     </OperationsPage>;
   }
   if (section === "audit") {
-    return <OperationsPage account={account} title="Audit log">
+    return <OperationsPage account={account} active="/admin/audit" title="Audit log">
       <AuditHistory search={await searchParams} token={token} />
     </OperationsPage>;
   }
   if (section !== "settings") notFound();
   const rules = await api<Schema["PlatformSettings"]>("/api/v1/admin/settings", {}, token);
-  return <OperationsPage account={account} title="Platform settings"><section className="surface roomy">
+  return <OperationsPage account={account} active="/admin/settings" title="Platform settings"><section className="surface roomy">
     <p className="muted">Booking prices and timing are recorded when a driver starts checkout.</p>
     <WorkflowForm action={adminTool}><input type="hidden" name="action" value="settings" />
       <div className="form-grid">

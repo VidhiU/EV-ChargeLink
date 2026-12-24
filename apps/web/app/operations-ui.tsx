@@ -5,10 +5,10 @@ import { complaintTool, operatorTool } from "./operations-actions";
 import { WorkflowForm } from "./workflow-form";
 import { WorkspaceHeader } from "./workspace-header";
 
-export function OperationsPage({ account, title, children }: {
-  account: Identity; title: string; children: React.ReactNode;
+export function OperationsPage({ account, active, title, children }: {
+  account: Identity; active: string; title: string; children: React.ReactNode;
 }) {
-  return <><WorkspaceHeader account={account} />
+  return <><WorkspaceHeader account={account} active={active} />
     <main className="flow-page standard-width">
       <div className="flow-heading"><h1>{title}</h1></div>
       <div className="stack-list">{children}</div>

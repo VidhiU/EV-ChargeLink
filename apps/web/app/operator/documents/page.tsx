@@ -16,7 +16,7 @@ export default async function OperatorDocumentsPage() {
   const uploaded = new Set(current.map((document) => document.document_type));
   const missing = policy.required_documents.filter((type) => !uploaded.has(type));
 
-  return <OperationsPage account={account} title="Verification documents">
+  return <OperationsPage account={account} active="/operator/documents" title="Verification documents">
     <section className="surface roomy stack-list">
       <div><p className="muted">These documents are captured when a station or charger is submitted for verification.</p>
         {demo && <p className="muted">Use synthetic samples up to 2 MB each. For a deterministic demo, a text file can contain <code>CHARGELINK DEMO: PASS</code> or <code>CHARGELINK DEMO: FAIL</code>.</p>}</div>

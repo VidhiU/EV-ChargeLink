@@ -5,13 +5,15 @@ import { api, requireWorkspace } from "@/lib/api";
 import { amenities, demoStationRevisionId, query, rupees } from "@/lib/booking-ui";
 import type { Schema, Vehicle } from "@/lib/contracts";
 import { readDriverLocation } from "@/lib/driver-location";
+import { readPlaceSelection } from "@/lib/driver-place";
 import { defaultMapTileUrl } from "@/lib/map-style";
 import { WorkspaceHeader } from "../workspace-header";
 import { StationMap } from "./station-map";
 import { DiscoveryVehicleSelect } from "./discovery-vehicle-select";
+import { DriverPlaceSearch } from "./place-search";
 
 export default async function DriverDiscovery({ searchParams }: {
-  searchParams: Promise<{ place?: string; vehicle?: string; compatible?: string; charger_type?: string;
+  searchParams: Promise<{ place?: string; area?: string; vehicle?: string; compatible?: string; charger_type?: string;
     station_type?: string; minimum_kw?: string; maximum_kw?: string; minimum_rating?: string; facility?: string; available_today?: string;
     radius_km?: string }>;
 }) {
@@ -23,13 +25,18 @@ export default async function DriverDiscovery({ searchParams }: {
   const location = await readDriverLocation(account.id);
   const requestedRadius = filters.radius_km ?? "25";
   const radius = ["5", "10", "25", "50", "100", "all"].includes(requestedRadius) ? requestedRadius : "25";
-  const nearby = radius === "all" ? null : location;
+  const placeQuery = typeof filters.place === "string" ? filters.place.trim().slice(0, 120) : "";
+  const searchArea = readPlaceSelection(filters.area);
+  const nearby = searchArea || placeQuery || radius === "all" ? null : location;
+  const center = searchArea ?? nearby;
+  const bounds = searchArea?.bounds;
   const [stations, favorites] = await Promise.all([api<Schema["PublicStation"][]>(`/api/v1/driver/stations${query({
-    place: filters.place, vehicle_id: selected.id, compatible: filters.compatible === "false" ? "false" : undefined,
+    place: searchArea ? undefined : placeQuery, vehicle_id: selected.id, compatible: filters.compatible === "false" ? "false" : undefined,
     charger_type: filters.charger_type === "AC" || filters.charger_type === "DC" ? filters.charger_type : undefined,
     station_type: filters.station_type, minimum_kw: filters.minimum_kw, maximum_kw: filters.maximum_kw,
     minimum_rating: filters.minimum_rating, facility: filters.facility, available_today: filters.available_today,
-    latitude: nearby?.latitude.toString(), longitude: nearby?.longitude.toString(), radius_km: nearby ? radius : undefined,
+    latitude: center?.latitude.toString(), longitude: center?.longitude.toString(), radius_km: nearby ? radius : undefined,
+    south: bounds?.south.toString(), north: bounds?.north.toString(), west: bounds?.west.toString(), east: bounds?.east.toString(),
   })}`, {}, token), api<{ id: string }[]>("/api/v1/driver/favorites", {}, token)]);
   const favoriteIds = new Set(favorites.map((favorite) => favorite.id));
   const stationHref = (id: string) => `/driver/stations/${id}${query({ vehicle: selected.id })}`;
@@ -40,17 +47,13 @@ export default async function DriverDiscovery({ searchParams }: {
   }));
 
   return (
-    <>
+    <div className="driver-discovery-page">
       <WorkspaceHeader account={account} active="/driver" vehicle={selected} />
       <main className="discovery-layout">
         <section className="discovery-sidebar" aria-labelledby="discovery-title">
           <h1 className="sr-only" id="discovery-title">Find charging stations</h1>
           <form className="filter-form" aria-label="Filter charging stations">
-            <label className="sr-only" htmlFor="place">Search by place</label>
-            <div className="search-row">
-              <input className="field search-field" id="place" name="place" type="search" defaultValue={filters.place} placeholder="Search by place or area" />
-              <button className="green-button" type="submit">Search</button>
-            </div>
+            <DriverPlaceSearch key={searchArea ? JSON.stringify(searchArea) : placeQuery} area={searchArea} stationQuery={placeQuery} />
             <details className="discovery-filters-more" open={Boolean(filters.station_type || filters.minimum_kw ||
               filters.maximum_kw || filters.minimum_rating || filters.facility || filters.available_today) || undefined}>
               <summary>More filters</summary>
@@ -81,7 +84,7 @@ export default async function DriverDiscovery({ searchParams }: {
               <select className="field" id="charger-type" name="charger_type" defaultValue={filters.charger_type ?? ""}>
                 <option value="">AC and DC</option><option value="DC">DC fast</option><option value="AC">AC</option>
               </select>
-              {location && <label className="field-label discovery-radius">Search radius
+              {location && !placeQuery && !searchArea && <label className="field-label discovery-radius">Search radius
                 <select className="field" name="radius_km" key={radius} defaultValue={radius}>
                   {[5, 10, 25, 50, 100].map((km) => <option key={km} value={km}>Within {km} km</option>)}
                   <option value="all">All stations</option>
@@ -89,6 +92,11 @@ export default async function DriverDiscovery({ searchParams }: {
               </label>}
             </div>
           </form>
+          {(searchArea || placeQuery) && <div className="discovery-place-result">
+            <strong>{searchArea?.label ?? `Station names matching “${placeQuery}”`}</strong>
+            {searchArea?.approximate && <small className="muted">Approximate search area</small>}
+            <Link href={`/driver${query({ ...filters, place: undefined, area: undefined })}`}>Clear search</Link>
+          </div>}
           <p className="discovery-count"><span aria-hidden="true" className="status-dot" /> {stations.length} charging {stations.length === 1 ? "station" : "stations"}{nearby && ` within ${radius} km`}</p>
           <ul className="discovery-results">
             {stations.map((station) => (
@@ -96,7 +104,7 @@ export default async function DriverDiscovery({ searchParams }: {
                 <span className="badge green">{station.station_type === "private" ? "Private host" : "Authorized station"}</span>
                 <h2><Link href={stationHref(station.id)}>{station.name}</Link></h2>
                 <p className="muted">{station.location}</p>
-                {station.distance_km != null && <p className="muted">About {station.distance_km.toFixed(1)} km away</p>}
+                {station.distance_km != null && <p className="muted">About {station.distance_km.toFixed(1)} km {searchArea ? "from the area center" : "away"}</p>}
                 {station.rating != null && <p className="muted">★ {station.rating.toFixed(1)} ({station.review_count})</p>}
                 {station.photo_ids?.length ? <Image unoptimized className="listing-photo" src={`/api/station-photos/${station.photo_ids[0]}`}
                   width={512} height={279} alt={`${station.name} charging station`} /> :
@@ -109,10 +117,11 @@ export default async function DriverDiscovery({ searchParams }: {
               </li>
             ))}
           </ul>
-          {!stations.length && <p className="muted empty-message">No charging stations match these filters.{nearby && " Try a larger radius or choose All stations."}</p>}
+          {!stations.length && <p className="muted empty-message">{searchArea ? `No charging stations found in ${searchArea.label} matching your filters.`
+            : "No charging stations match these filters."}{nearby && " Try a larger radius or choose All stations."}</p>}
         </section>
-        <StationMap pins={pins} locate position={nearby} tileUrl={process.env.MAP_TILE_URL || defaultMapTileUrl} />
+        <StationMap pins={pins} locate position={nearby} searchArea={searchArea} tileUrl={process.env.MAP_TILE_URL || defaultMapTileUrl} />
       </main>
-    </>
+    </div>
   );
 }

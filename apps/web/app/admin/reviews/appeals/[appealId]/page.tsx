@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { EvidenceDocuments } from "@/app/evidence-ui";
+import { EvidenceDocuments, TechnicalChecks } from "@/app/evidence-ui";
 import { GalleryPreviews } from "@/app/gallery-photos";
 import { adminTool } from "@/app/operations-actions";
 import { OperationsPage, Status } from "@/app/operations-ui";
@@ -20,7 +20,7 @@ export default async function ReviewAppealPage({ params }: { params: Promise<{ a
     throw error;
   }
 
-  return <OperationsPage account={account} title="Listing appeal">
+  return <OperationsPage account={account} active="/admin/appeals" title="Listing appeal">
     <div className="inline-form">
       <Link className="breadcrumb" href="/admin/reviews?view=appeals">← Appeal queue</Link>
       <Link className="outline-button" href={`/admin/audit${query({ target_id: appeal.id })}`}>Appeal audit trail</Link>
@@ -59,6 +59,7 @@ export default async function ReviewAppealPage({ params }: { params: Promise<{ a
           {appeal.findings.map((finding, index) => <li key={index}>{finding}</li>)}
         </ul>}
       </div>}
+      <TechnicalChecks checks={appeal.technical_checks} />
       {appeal.photos.length > 0 && <section className="stack-list">
         <h3>Gallery photos on this revision</h3>
         <GalleryPreviews photos={appeal.photos} />

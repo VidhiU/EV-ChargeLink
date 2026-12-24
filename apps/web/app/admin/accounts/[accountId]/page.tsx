@@ -57,7 +57,8 @@ export default async function AccountDetailsPage({ params, searchParams }: {
       historyError = error.message;
     }
   }
-  return <OperationsPage account={account} title={details.company || details.display_name}>
+  return <OperationsPage account={account} active={details.role === "operator" ? "/admin/accounts?role=operator" : "/admin/accounts"}
+    title={details.company || details.display_name}>
     <Link className="breadcrumb" href={details.role === "operator" ? "/admin/accounts?role=operator" : "/admin/accounts"}>
       ← {details.role === "operator" ? "Operators" : "User directory"}
     </Link>
@@ -85,6 +86,7 @@ export default async function AccountDetailsPage({ params, searchParams }: {
         <div className="card-heading"><strong>{booking.station_name}</strong><Status status={booking.status} /></div>
         <p>{istDate(booking.starts_at)} · {istRange(booking.starts_at, booking.ends_at)}</p>
         <p>{booking.vehicle} · {booking.vehicle_registration} · {booking.connector_type}</p>
+        {booking.vehicle_battery_kwh != null && <p className="muted">Battery at booking · {booking.vehicle_battery_kwh} kWh</p>}
         <p>{rupees(booking.amount_paise)} · {titleCase(booking.payment_status)}
           {booking.complaint_status && ` · Complaint ${titleCase(booking.complaint_status)}`}</p>
         <p className="muted">Booking {booking.id}</p>

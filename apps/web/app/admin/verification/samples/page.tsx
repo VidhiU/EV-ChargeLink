@@ -21,7 +21,7 @@ export default async function VerificationSamplesPage({ searchParams }: { search
     message = error.message;
   }
 
-  return <OperationsPage account={account} title="Sampled approvals">
+  return <OperationsPage account={account} active="/admin/verification" title="Sampled approvals">
     <Link className="breadcrumb" href="/admin/verification">← Verification oversight</Link>
     <nav className="inline-form" aria-label="Sample review status">
       <Link className={status === "pending" ? "green-button" : "outline-button"} href={path}

@@ -24,13 +24,13 @@ export default async function WithdrawalReviewPage({ params, searchParams }: {
     if (!(error instanceof ApiError)) throw error;
     if (error.status === 404 || (error.status === 422 && !cursor)) notFound();
     if (error.status !== 422) throw error;
-    return <OperationsPage account={account} title="Withdrawal request">
+    return <OperationsPage account={account} active="/admin/withdrawals" title="Withdrawal request">
       <p className="form-error" role="alert">{error.message}</p>
       <Link className="outline-button" href={current}>Open withdrawal request</Link>
     </OperationsPage>;
   }
   const row = detail.withdrawal;
-  return <OperationsPage account={account} title="Withdrawal request">
+  return <OperationsPage account={account} active="/admin/withdrawals" title="Withdrawal request">
     <div className="inline-form">
       <Link className="breadcrumb" href="/admin/withdrawals">← Withdrawal requests</Link>
       <Link className="outline-button" href={`/admin/audit${query({ target_id: row.id })}`}>View audit trail</Link>

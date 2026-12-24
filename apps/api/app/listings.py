@@ -15,6 +15,7 @@ from app.evidence import (ChargerProof, DocumentType, EvidenceCheck, EvidenceFil
                           capture_verifications, decode_proof, operator_verification_findings, private_download)
 from app.events import audit, notify, notify_admins
 from app.gallery import GalleryChanges, gallery_by_revision, gallery_requires_review, save_gallery
+from app.listing_checks import TechnicalCheck
 from app.schemas import ContactEmail, DriverProfile, GalleryPhoto, Phone, VehicleSummary
 
 
@@ -158,6 +159,7 @@ class ReviewItem(BaseModel):
     operator_documents: list[EvidenceFile] = Field(default_factory=list)
     required_documents: list[DocumentType] = Field(default_factory=list)
     checks: list[EvidenceCheck] = Field(default_factory=list)
+    technical_checks: list[TechnicalCheck] = Field(default_factory=list)
     photos: list[GalleryPhoto] = Field(default_factory=list)
 
 
@@ -434,13 +436,14 @@ def listing_evidence(station_id: UUID, operator: Operator, db: Db) -> list[Listi
         SELECT r.id, 'station' AS target, r.name, r.approval_status AS status, r.created_at,
                v.id AS verification_id, v.outcome AS verification_outcome,
                coalesce(v.findings, '[]'::jsonb) AS findings, v.rules_snapshot, coalesce(v.checks, '[]'::jsonb) AS checks,
-               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents
+               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents,
+               coalesce(v.technical_checks, '[]'::jsonb) AS technical_checks
         FROM station_revisions r LEFT JOIN listing_verifications v ON v.station_revision_id = r.id
         WHERE r.station_id = %s
         UNION ALL
         SELECT r.id, 'charger', concat(r.connector_type, ' charger'), r.approval_status, r.created_at,
                v.id, v.outcome, coalesce(v.findings, '[]'::jsonb), v.rules_snapshot, coalesce(v.checks, '[]'::jsonb),
-               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb)
+               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb), coalesce(v.technical_checks, '[]'::jsonb)
         FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
         LEFT JOIN listing_verifications v ON v.charger_revision_id = r.id
         WHERE c.station_id = %s ORDER BY created_at DESC, id DESC
@@ -460,7 +463,7 @@ def review_queue(_: Admin, db: Db) -> list[ReviewItem]:
                v.id AS verification_id, v.outcome AS verification_outcome, v.confidence,
                coalesce(v.findings, '[]'::jsonb) AS findings,
                coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents,
-               coalesce(v.checks, '[]'::jsonb) AS checks
+               coalesce(v.checks, '[]'::jsonb) AS checks, coalesce(v.technical_checks, '[]'::jsonb) AS technical_checks
         FROM station_revisions r JOIN stations s ON s.id = r.station_id
         JOIN operator_profiles o ON o.account_id = s.operator_id
         LEFT JOIN listing_verifications v ON v.station_revision_id = r.id
@@ -471,7 +474,8 @@ def review_queue(_: Admin, db: Db) -> list[ReviewItem]:
                jsonb_build_object('Connector', r.connector_type, 'Charger', concat(r.charger_type, ' · ', r.power_kw, ' kW'),
                                   'Hourly rate', concat('₹', to_char(r.price_per_hour_paise / 100.0, 'FM999999990.00'))),
                v.id, v.outcome, v.confidence, coalesce(v.findings, '[]'::jsonb),
-               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb), coalesce(v.checks, '[]'::jsonb)
+               coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb), coalesce(v.checks, '[]'::jsonb),
+               coalesce(v.technical_checks, '[]'::jsonb)
         FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
         JOIN stations s ON s.id = c.station_id JOIN operator_profiles o ON o.account_id = s.operator_id
         JOIN LATERAL (SELECT name FROM station_revisions WHERE station_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) sr ON true

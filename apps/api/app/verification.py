@@ -15,6 +15,7 @@ from app.bookings import IST
 from app.database import Connection, Db, Row
 from app.evidence import COMPANY_DOCUMENTS, DOCUMENT_LABELS, HOST_DOCUMENTS, CompanyDocument, EvidenceCheck, HostDocument
 from app.events import audit, notify, notify_admins
+from app.listing_checks import evaluate_technical_checks
 from app.listings import TARGET, apply_listing_decision
 from app.operations import BOOKING_OWNER, Remark, cancel_booking
 from app.schemas import VerificationActivity, VerificationError, VerificationOverview
@@ -138,8 +139,15 @@ def run_verification(db: Connection) -> None:
     rules = item["rules_snapshot"] or db.execute("SELECT * FROM verification_settings WHERE id").fetchone()
     checks, duplicate = evaluate_evidence(db, item)
     outcome, confidence, risk, note = summarize_checks(checks)
+    technical_checks = evaluate_technical_checks(db, item, rules.get("technical_policy"))
+    technical_flags = [check for check in technical_checks if check.outcome == "manual"]
+    if technical_flags:
+        if outcome != "error":
+            outcome, confidence, note = "manual", None, "Listing details require manual review."
+        risk = "high" if risk == "high" or any(check.risk == "high" for check in technical_flags) else "medium"
     findings = [note]
     findings.extend(f"{DOCUMENT_LABELS[check.document_type]}: {check.explanation}" for check in checks)
+    findings.extend(check.explanation for check in technical_flags)
     prior_approvals = rules.get("prior_approval_count", item["prior_approvals"])
     batch_size = rules.get("batch_charger_count", 1)
     batch_limit = rules.get("max_auto_chargers", 1)
@@ -149,7 +157,7 @@ def run_verification(db: Connection) -> None:
         findings.append("This operator has not reached the minimum prior approvals.")
     if batch_size > batch_limit:
         findings.append(f"This submission contains {batch_size} chargers, above the automatic decision limit of {batch_limit}. Manual review is required.")
-    eligible = (rules["auto_decisions"] and not duplicate and not rules.get("gallery_review_required")
+    eligible = (rules["auto_decisions"] and not duplicate and not technical_flags and not rules.get("gallery_review_required")
                 and prior_approvals >= rules["prior_approvals"]
                 and batch_size <= batch_limit
                 and item["approval_status"] in ("submitted", "resubmitted"))
@@ -161,11 +169,13 @@ def run_verification(db: Connection) -> None:
             decision = "reject"
     sampled = decision == "approve" and randbelow(100) < rules["audit_percent"]
     db.execute("""
-        UPDATE listing_verifications SET outcome=%s, confidence=%s, risk=%s, findings=%s, checks=%s, sampled=%s,
+        UPDATE listing_verifications SET outcome=%s, confidence=%s, risk=%s, findings=%s, checks=%s, technical_checks=%s, sampled=%s,
             completed_at=now() WHERE id=%s
-    """, (outcome, confidence, risk, Jsonb(findings), Jsonb([check.model_dump(mode="json") for check in checks]), sampled, item["id"]))
+    """, (outcome, confidence, risk, Jsonb(findings), Jsonb([check.model_dump(mode="json") for check in checks]),
+          Jsonb([check.model_dump(mode="json") for check in technical_checks]), sampled, item["id"]))
     extra = dict(model=item["model_version"], outcome=outcome, confidence=confidence, risk=risk, findings=findings, sampled=sampled,
-                 checks=[check.model_dump(mode="json") for check in checks], rules=rules)
+                 checks=[check.model_dump(mode="json") for check in checks],
+                 technical_checks=[check.model_dump(mode="json") for check in technical_checks], rules=rules)
     if decision:
         try:
             apply_listing_decision(db, "station" if item["station_revision_id"] else "charger", item["revision_id"],
@@ -182,7 +192,8 @@ def run_verification(db: Connection) -> None:
         notify_admins(db, f"verification:sample:{item['id']}", "An automatic approval is ready for audit.",
                       f"/admin/verification/samples/{item['id']}")
     if not decision:
-        notify_admins(db, f"verification:manual:{item['id']}", "A listing is ready for manual review.", "/admin/reviews")
+        message = "Verification could not be completed. Review the listing manually." if outcome == "error" else "A listing is ready for manual review."
+        notify_admins(db, f"verification:manual:{item['id']}", message, "/admin/reviews")
         notify(db, item["operator_id"], f"verification:manual:{item['id']}", "Your listing has been sent for manual review.",
                f"/operator/stations/{item['station_id']}?view=evidence")
 
@@ -190,7 +201,7 @@ def run_verification(db: Connection) -> None:
 ADMIN_VERIFICATION_ROWS = """
         SELECT v.id, v.station_revision_id, v.charger_revision_id, coalesce(sr.name, sr2.name) AS station_name,
                CASE WHEN v.station_revision_id IS NOT NULL THEN 'station' ELSE 'charger' END AS target,
-               v.outcome, v.confidence, v.risk, v.findings, v.model_version, v.sampled, v.completed_at, v.checks
+               v.outcome, v.confidence, v.risk, v.findings, v.model_version, v.sampled, v.completed_at, v.checks, v.technical_checks
         FROM listing_verifications v LEFT JOIN station_revisions sr ON sr.id=v.station_revision_id
         LEFT JOIN charger_revisions cr ON cr.id=v.charger_revision_id LEFT JOIN chargers c ON c.id=cr.charger_id
         LEFT JOIN LATERAL (SELECT name FROM station_revisions WHERE station_id=c.station_id

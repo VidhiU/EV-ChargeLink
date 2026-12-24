@@ -19,7 +19,7 @@ export default async function DriverPage({ params, searchParams }: {
   const { account, token } = await requireWorkspace("driver");
   if (section === "favorites") {
     const rows = await api<Favorite[]>("/api/v1/driver/favorites", {}, token);
-    return <OperationsPage account={account} title="Favorite stations">
+    return <OperationsPage account={account} active="/driver/favorites" title="Favorite stations">
       {!rows.length && <Empty>Save a station from its details page to find it here.</Empty>}
       <ul className="stack-list">{rows.map((row) => <li className="surface row-card" key={row.id}>
         <div><h2>{row.name}</h2><p className="muted">{row.location}</p>
@@ -42,7 +42,7 @@ export default async function DriverPage({ params, searchParams }: {
         if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 422)) throw error;
       }
     }
-    return <OperationsPage account={account} title="Charging complaints">
+    return <OperationsPage account={account} active="/driver/complaints" title="Charging complaints">
       {selected?.can_report_issue && <section className="surface roomy"><h2>Report an issue at {selected.station_name}</h2>
         <ReportIssueForm bookingId={selected.id} />
       </section>}

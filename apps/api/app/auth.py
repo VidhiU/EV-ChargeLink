@@ -25,7 +25,7 @@ password_hash = PasswordHash.recommended()
 dummy_password_hash = password_hash.hash(token_urlsafe())
 
 
-def normalize_driver_email(email: str) -> str:
+def normalize_account_email(email: str) -> str:
     result = validate_email(email, check_deliverability=False, test_environment=getenv("APP_ENV") == "development",
                             allow_smtputf8=False)
     return result.ascii_email.lower()
@@ -40,7 +40,7 @@ class DriverSignup(BaseModel):
     @classmethod
     def validate_address(cls, email: str) -> str:
         try:
-            return normalize_driver_email(email)
+            return normalize_account_email(email)
         except EmailNotValidError as exc:
             raise ValueError("Enter a valid email address.") from exc
 
@@ -171,9 +171,9 @@ def driver_signup(payload: DriverSignup, db: Db, response: Response, request: Re
 @router.post("/password")
 def login(payload: PasswordLogin, db: Db, response: Response, request: Request) -> SessionStarted:
     email = payload.email.lower()
-    if payload.role == "driver":
+    if payload.role in ("driver", "admin"):
         try:
-            email = normalize_driver_email(payload.email)
+            email = normalize_account_email(payload.email)
         except EmailNotValidError as exc:
             raise invalid_credentials() from exc
     account = db.execute("""

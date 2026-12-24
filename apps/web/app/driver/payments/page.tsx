@@ -29,7 +29,7 @@ export default async function PaymentHistory({ searchParams }: { searchParams: P
     filterError = error.message;
   }
 
-  return <OperationsPage account={account} title="Payment history">
+  return <OperationsPage account={account} active="/driver/payments" title="Payment history">
     <form action={historyUrl} className="surface roomy history-filters" aria-label="Filter payment history">
       <div className="history-filter-fields">
         <label className="field-label">Activity

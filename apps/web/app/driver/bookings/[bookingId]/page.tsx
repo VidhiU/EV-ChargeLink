@@ -58,7 +58,12 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
             <section className="surface roomy">
               <h2>{booking.station_name}</h2><p className="muted">{booking.station_location}</p>
               <div className="tinted-panel paired-panel">
-                <div><strong>{booking.vehicle}</strong><p className="muted">{booking.vehicle_registration}</p></div>
+                <div><strong>{booking.vehicle}</strong><p className="muted">{booking.vehicle_registration}
+                  {booking.vehicle_battery_kwh != null && ` · ${booking.vehicle_battery_kwh} kWh`}</p>
+                  {(booking.vehicle_max_ac_kw != null || booking.vehicle_max_dc_kw != null) && <p className="muted">
+                    {[booking.vehicle_max_ac_kw != null ? `AC ${booking.vehicle_max_ac_kw} kW` : null,
+                      booking.vehicle_max_dc_kw != null ? `DC ${booking.vehicle_max_dc_kw} kW` : null].filter(Boolean).join(" · ")}</p>}
+                </div>
                 <span className="badge green">{booking.connector_type} · {booking.charger_type} {booking.power_kw} kW</span>
               </div>
             </section>

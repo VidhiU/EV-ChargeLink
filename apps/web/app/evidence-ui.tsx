@@ -27,6 +27,20 @@ export function DocumentLink({ document, profile = false }: { document: Schema["
   return <a className="outline-button" href={`/api/${collection}/${document.id}`}>Download {document.filename}</a>;
 }
 
+export function TechnicalChecks({ checks = [] }: { checks?: Schema["TechnicalCheck"][] }) {
+  if (!checks.length) return null;
+  return <section className="stack-list">
+    <h3>Listing risk checks</h3>
+    <ul className="activity-list">{checks.map((check) => <li key={check.check_type}>
+      <div className="card-heading"><strong>{titleCase(check.check_type)}</strong>
+        <span className={`badge ${check.outcome === "pass" ? "green" : check.outcome === "manual" ? "amber" : "subtle"}`}>
+          {check.outcome === "manual" ? "Review needed" : titleCase(check.outcome)}
+        </span></div>
+      <p>{check.explanation} <span className="muted">· {titleCase(check.risk)} risk</span></p>
+    </li>)}</ul>
+  </section>;
+}
+
 export function EvidenceDocuments({ documents, operatorDocuments, required, checks = [] }: {
   documents: Schema["EvidenceFile"][];
   operatorDocuments: Schema["EvidenceFile"][];
