@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useState } from "react";
 import type { FormEvent } from "react";
 import { driverSignup, passwordSignIn } from "./actions";
@@ -21,6 +22,7 @@ export function SignInForm({ role, demo }: { role: Role; demo: boolean }) {
       <label htmlFor="password">Password</label>
       <input id="password" name="password" type="password" autoComplete="current-password" maxLength={256} required />
       <Feedback message={state.error} />
+      <Link className="field-hint" href={`/account/forgot-password?role=${role}`}>Forgot password?</Link>
       <button className="primary" type="submit" disabled={pending}>
         {pending ? "Signing in…" : "Sign in"}
       </button>

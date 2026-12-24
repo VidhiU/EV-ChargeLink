@@ -5,6 +5,7 @@ import { istDay, istRange, istTime, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { CancelBooking } from "../cancel-booking";
+import { ComplaintPhotos } from "@/app/complaint-photos";
 
 function timestamp(value: string) {
   return `${istDay(new Date(value))} · ${istTime(value)} IST`;
@@ -50,7 +51,7 @@ export default async function OperatorBookingDetails({ params }: { params: Promi
             <div className="card-heading"><h2>Complaint</h2><span className="badge subtle">{titleCase(booking.complaint.status)}</span></div>
             <p>{titleCase(booking.complaint.category)} · {timestamp(booking.complaint.created_at)}</p>
             <p>{booking.complaint.description}</p>
-            {booking.complaint.filename && <Link className="outline-button" href={`/api/complaint-photo/${booking.complaint.id}`}>View attachment</Link>}
+            <ComplaintPhotos complaintId={booking.complaint.id} photos={booking.complaint.photos} />
           </section>}
         </div>
         <div className="stack-list">

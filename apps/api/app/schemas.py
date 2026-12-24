@@ -86,6 +86,7 @@ class ChargerSummary(BaseModel):
     approval_status: str
     availability_status: str
     approval_reason: str | None = None
+    archived_at: datetime | None = None
     schedule: list[OperatingHours] = Field(default_factory=list)
 
 
@@ -113,6 +114,7 @@ class StationSummary(BaseModel):
     approval_reason: str | None = None
     photos: list[GalleryPhoto] = Field(default_factory=list)
     chargers: list[ChargerSummary]
+    retired_chargers: list[ChargerSummary] = Field(default_factory=list)
 
 
 class ApprovalSummary(BaseModel):

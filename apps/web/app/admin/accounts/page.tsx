@@ -17,6 +17,7 @@ export default async function AccountDirectory({ searchParams }: { searchParams:
   const offset = searchValue(search.offset);
   const filters = {
     role, q: searchValue(search.q),
+    email_status: searchValue(search.email_status),
     operator_type: isOperator ? searchValue(search.operator_type) : undefined,
     verification_status: isOperator ? searchValue(search.verification_status) : undefined,
     account_status: isOperator ? searchValue(search.account_status) : undefined,
@@ -44,6 +45,9 @@ export default async function AccountDirectory({ searchParams }: { searchParams:
         <label className="field-label">Search by name or contact
           <input className="field" type="search" name="q" maxLength={120} defaultValue={filters.q} />
         </label>
+        <label className="field-label">Email verification<select className="field" name="email_status" defaultValue={filters.email_status ?? ""}>
+          <option value="">All emails</option><option value="verified">Verified</option><option value="unverified">Unverified</option>
+        </select></label>
         {isOperator && <>
           <label className="field-label">Operator type
             <select className="field" name="operator_type" defaultValue={filters.operator_type ?? ""}>
@@ -69,7 +73,8 @@ export default async function AccountDirectory({ searchParams }: { searchParams:
     </form>
     {!rows.length && !errorMessage && <Empty>No matching accounts.</Empty>}
     <ul className="stack-list">{rows.slice(0, pageSize).map((row) => <li className="surface row-card" key={row.id}>
-      <div><h2>{row.company || row.display_name}</h2>{row.email && <p>{row.email}</p>}{row.phone && <p>{row.phone}</p>}
+      <div><h2>{row.company || row.display_name}</h2>{row.email && <p>{row.email} <span className={`badge ${row.email_verified_at ? "green" : "subtle"}`}>
+        {row.email_verified_at ? "Email verified" : "Email unverified"}</span></p>}{row.phone && <p>{row.phone}</p>}
         {isOperator && <dl className="booking-facts">
           <div><dt>Operator type</dt><dd>{row.operator_type ? operatorTypes[row.operator_type] : "—"}</dd></div>
           <div><dt>Stations</dt><dd>{row.station_count}</dd></div>

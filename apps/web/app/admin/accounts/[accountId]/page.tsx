@@ -10,6 +10,7 @@ import { WorkflowForm } from "@/app/workflow-form";
 import { listingStates, operatorTypes } from "../operator-labels";
 import { documentLabel, ProfileDocumentResult } from "@/app/evidence-ui";
 import { GalleryPreviews } from "@/app/gallery-photos";
+import { ComplaintPhotos } from "@/app/complaint-photos";
 
 type AdminStation = {
   id: string; name: string; address: string; approval_status: string; availability_status: string; archived_at: string | null;
@@ -63,7 +64,8 @@ export default async function AccountDetailsPage({ params, searchParams }: {
       ← {details.role === "operator" ? "Operators" : "User directory"}
     </Link>
     <section className="surface roomy">
-      <p>{details.display_name}</p>{details.email && <p>{details.email}</p>}{details.phone && <p>{details.phone}</p>}
+      <p>{details.display_name}</p>{details.email && <p>{details.email} <span className={`badge ${details.email_verified_at ? "green" : "subtle"}`}>
+        {details.email_verified_at ? `Verified ${istDate(details.email_verified_at)}` : "Email unverified"}</span></p>}{details.phone && <p>{details.phone}</p>}
       <p>Joined {istDate(details.created_at)}</p>
       {details.role === "operator" && <dl className="booking-facts">
         <div><dt>Operator type</dt><dd>{details.operator_type ? operatorTypes[details.operator_type] : "—"}</dd></div>
@@ -111,7 +113,7 @@ export default async function AccountDetailsPage({ params, searchParams }: {
       <ul className="activity-list">{history.complaints.map((complaint) => <li key={complaint.id}>
         <div className="card-heading"><strong>{complaint.station_name} · {titleCase(complaint.category)}</strong><Status status={complaint.status} /></div>
         <p>{complaint.description}</p><p className="muted">Booking {complaint.booking_id} · {istDate(complaint.created_at)}</p>
-        {complaint.filename && <a className="outline-button" href={`/api/complaint-photo/${complaint.id}`}>Download attachment</a>}
+        <ComplaintPhotos complaintId={complaint.id} photos={complaint.photos} />
         <ul className="activity-list">{complaint.events.map((event, index) => <li key={index}>
           {titleCase(event.action)} · {titleCase(event.role)} · {istDate(event.created_at)} · {istTime(event.created_at)} IST
           {event.remark && <p>{event.remark}</p>}
@@ -155,7 +157,9 @@ function StationCard({ station }: { station: AdminStation }) {
           <dl className="booking-facts">
             <div><dt>Latest submission</dt><dd><Status status={charger.approval_status} /></dd></div>
             <div><dt>Availability</dt><dd><Status status={charger.archived_at ? "archived" : charger.availability_status} /></dd></div>
+            {charger.archived_at && <div><dt>Retired</dt><dd>{istDate(charger.archived_at)} · {istTime(charger.archived_at)} IST</dd></div>}
           </dl>
+          {charger.archived_at && <Link className="outline-button" href={`/admin/audit${query({ target_id: charger.id })}`}>Retirement audit trail</Link>}
         </li>)}</ul>
       </details>
       {station.gallery_history.some((gallery) => gallery.photos.length) && <details className="edit-panel">

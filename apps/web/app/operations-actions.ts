@@ -40,14 +40,14 @@ export async function driverTool(_: FormState, form: FormData): Promise<FormStat
         revalidatePath(`/driver/stations/${target}`);
         break;
       case "report": {
-        const upload = form.get("photo");
-        let photo: { filename: string; base64: string } | undefined;
-        if (upload instanceof File && upload.size) {
-          if (upload.size > sampleFileLimit) throw new ApiError(422, "The attachment must be no larger than 2 MB.");
-          photo = { filename: upload.name, base64: Buffer.from(await upload.arrayBuffer()).toString("base64") };
-        }
+        const uploads = form.getAll("photos").filter((item): item is File => item instanceof File && item.size > 0);
+        if (uploads.length > 4) throw new ApiError(422, "Choose up to four photos.");
+        if (uploads.some((upload) => upload.size > sampleFileLimit)) throw new ApiError(422, "Each photo must be no larger than 2 MB.");
+        const photos = await Promise.all(uploads.map(async (upload) => ({
+          filename: upload.name, base64: Buffer.from(await upload.arrayBuffer()).toString("base64"),
+        })));
         await api(`/api/v1/driver/bookings/${target}/complaint`, json({
-          category: field(form, "category"), description: field(form, "description"), photo,
+          category: field(form, "category"), description: field(form, "description"), photos,
         }), token);
         revalidatePath("/driver/complaints");
         revalidatePath(`/driver/bookings/${target}`);
@@ -105,6 +105,12 @@ export async function operatorTool(_: FormState, form: FormData): Promise<FormSt
       }), token);
       revalidatePath("/operator/bookings");
       revalidatePath(`/operator/bookings/${target}`);
+    } else if (action === "retire-charger") {
+      await api(`/api/v1/operator/chargers/${target}/retire`, json({ reason: field(form, "reason") }), token);
+      revalidatePath("/operator");
+      revalidatePath("/operator/stations/[stationId]", "page");
+      revalidatePath("/operator/bookings");
+      return { notice: "Charger retired." };
     } else if (action === "station-state" || action === "charger-state") {
       const status = field(form, "status");
       if (status !== "active" && status !== "paused") throw new ApiError(422, "Choose an availability state.");

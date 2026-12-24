@@ -157,6 +157,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/email/configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Email Configuration */
+        get: operations["email_configuration_api_v1_auth_email_configuration_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Password Reset */
+        post: operations["request_password_reset_api_v1_auth_password_reset_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/verification/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Email Verification */
+        post: operations["request_email_verification_api_v1_auth_email_verification_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/verification/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Email */
+        post: operations["confirm_email_api_v1_auth_email_verification_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Password */
+        post: operations["reset_password_api_v1_auth_password_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/driver/profile": {
         parameters: {
             query?: never;
@@ -603,6 +688,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/chargers/{charger_id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retire Charger */
+        post: operations["retire_charger_api_v1_operator_chargers__charger_id__retire_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/stations/{station_id}/governance": {
         parameters: {
             query?: never;
@@ -663,6 +765,23 @@ export interface paths {
         };
         /** Complaint Photo */
         get: operations["complaint_photo_api_v1_complaints__complaint_id__photo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/complaints/{complaint_id}/photos/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complaint Attachment */
+        get: operations["complaint_attachment_api_v1_complaints__complaint_id__photos__slot__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1812,6 +1931,8 @@ export interface components {
             display_name: string;
             /** Email */
             email: string | null;
+            /** Email Verified At */
+            email_verified_at: string | null;
             /** Phone */
             phone: string | null;
             /**
@@ -1858,6 +1979,10 @@ export interface components {
             password_changed_at: string | null;
             /** Can Change Password */
             can_change_password: boolean;
+            /** Email Verified At */
+            email_verified_at: string | null;
+            /** Email Verification Available */
+            email_verification_available: boolean;
             /** Sessions */
             sessions: components["schemas"]["ActiveSession"][];
             /** Approval Revocations */
@@ -2177,6 +2302,8 @@ export interface components {
             description: string;
             /** Filename */
             filename: string | null;
+            /** Photos */
+            photos: components["schemas"]["ComplaintPhotoSummary"][];
             /**
              * Created At
              * Format: date-time
@@ -2344,6 +2471,11 @@ export interface components {
              */
             document_type: "charger_datasheet" | "charger_photo";
         };
+        /** ChargerRetirement */
+        ChargerRetirement: {
+            /** Reason */
+            reason: string;
+        };
         /** ChargerRevisionDraftInput */
         ChargerRevisionDraftInput: {
             /** Version */
@@ -2432,6 +2564,8 @@ export interface components {
             availability_status: string;
             /** Approval Reason */
             approval_reason?: string | null;
+            /** Archived At */
+            archived_at?: string | null;
             /** Schedule */
             schedule?: components["schemas"]["OperatingHours"][];
         };
@@ -2477,6 +2611,17 @@ export interface components {
             /** Description */
             description: string;
             photo?: components["schemas"]["SampleProof"] | null;
+            /** Photos */
+            photos?: components["schemas"]["SampleProof"][];
+        };
+        /** ComplaintPhotoSummary */
+        ComplaintPhotoSummary: {
+            /** Slot */
+            slot: number;
+            /** Filename */
+            filename: string;
+            /** Has Preview */
+            has_preview: boolean;
         };
         /** ComplaintRecord */
         ComplaintRecord: {
@@ -2511,6 +2656,8 @@ export interface components {
             appeal_until: string | null;
             /** Filename */
             filename: string | null;
+            /** Photos */
+            photos: components["schemas"]["ComplaintPhotoSummary"][];
             /**
              * Created At
              * Format: date-time
@@ -2537,6 +2684,14 @@ export interface components {
             driver_first_name: string;
             /** Events */
             events: components["schemas"]["ComplaintEventRecord"][];
+        };
+        /** ConfirmLink */
+        ConfirmLink: {
+            /**
+             * Token
+             * Format: password
+             */
+            token: string;
         };
         /** DemoOperatorSignup */
         DemoOperatorSignup: {
@@ -2966,6 +3121,16 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** EmailConfiguration */
+        EmailConfiguration: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** EmailLinkRequestResult */
+        EmailLinkRequestResult: {
+            /** Message */
+            message: string;
         };
         /** EvidenceCheck */
         EvidenceCheck: {
@@ -3670,6 +3835,29 @@ export interface components {
             endpoint: string;
             keys: components["schemas"]["PushKeys"];
         };
+        /** ResetPassword */
+        ResetPassword: {
+            /**
+             * Token
+             * Format: password
+             */
+            token: string;
+            /**
+             * New Password
+             * Format: password
+             */
+            new_password: string;
+        };
+        /** ResetRequest */
+        ResetRequest: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "driver" | "operator" | "admin";
+            /** Email */
+            email: string;
+        };
         /** ReviewDecisionInput */
         ReviewDecisionInput: {
             /**
@@ -3960,6 +4148,8 @@ export interface components {
             photos?: components["schemas"]["GalleryPhoto"][];
             /** Chargers */
             chargers: components["schemas"]["ChargerSummary"][];
+            /** Retired Chargers */
+            retired_chargers?: components["schemas"]["ChargerSummary"][];
         };
         /** SubmissionResult */
         SubmissionResult: {
@@ -4570,6 +4760,141 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    email_configuration_api_v1_auth_email_configuration_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailConfiguration"];
+                };
+            };
+        };
+    };
+    request_password_reset_api_v1_auth_password_reset_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailLinkRequestResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_email_verification_api_v1_auth_email_verification_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailLinkRequestResult"];
+                };
+            };
+        };
+    };
+    confirm_email_api_v1_auth_email_verification_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_password_api_v1_auth_password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -5523,6 +5848,39 @@ export interface operations {
             };
         };
     };
+    retire_charger_api_v1_operator_chargers__charger_id__retire_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                charger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChargerRetirement"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     govern_station_api_v1_admin_stations__station_id__governance_post: {
         parameters: {
             query?: never;
@@ -5639,6 +5997,38 @@ export interface operations {
             header?: never;
             path: {
                 complaint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complaint_attachment_api_v1_complaints__complaint_id__photos__slot__get: {
+        parameters: {
+            query?: {
+                preview?: boolean;
+            };
+            header?: never;
+            path: {
+                complaint_id: string;
+                slot: number;
             };
             cookie?: never;
         };
@@ -6755,6 +7145,7 @@ export interface operations {
                 operator_type?: ("private" | "authorized") | null;
                 verification_status?: ("approved" | "awaiting_review" | "revoked" | "rejected" | "not_submitted") | null;
                 account_status?: ("active" | "disabled") | null;
+                email_status?: ("verified" | "unverified") | null;
                 limit?: number;
                 offset?: number;
             };

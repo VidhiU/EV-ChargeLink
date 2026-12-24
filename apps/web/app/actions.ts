@@ -106,6 +106,11 @@ export async function accountSecurityAction(_: FormState, form: FormData): Promi
   const action = form.get("action");
   const path = `/${session.account.role}/profile`;
   try {
+    if (action === "request-email-verification") {
+      const result = await api<{ message: string }>("/api/v1/auth/email/verification/request", { method: "POST" }, session.token);
+      revalidatePath(path);
+      return { notice: result.message };
+    }
     if (action === "change-password") {
       const password = form.get("new_password");
       if (typeof password !== "string" || password !== form.get("confirm_password")) {
@@ -134,6 +139,44 @@ export async function accountSecurityAction(_: FormState, form: FormData): Promi
   jar.delete(sessionCookie);
   jar.delete(driverLocationCookie);
   redirect(`/?role=${session.account.role}`);
+}
+
+export async function requestPasswordReset(_: FormState, form: FormData): Promise<FormState> {
+  try {
+    const result = await api<{ message: string }>("/api/v1/auth/password/reset/request", {
+      method: "POST", body: JSON.stringify({ role: form.get("role"), email: form.get("email") }),
+    });
+    return { notice: result.message };
+  } catch (error) {
+    return { error: error instanceof ApiError && error.status === 503 ? error.message : signInError(error) };
+  }
+}
+
+export async function confirmAccountEmail(_: FormState, form: FormData): Promise<FormState> {
+  try {
+    await api("/api/v1/auth/email/verification/confirm", {
+      method: "POST", body: JSON.stringify({ token: form.get("token") }),
+    });
+    revalidatePath("/driver/profile");
+    revalidatePath("/operator/profile");
+    revalidatePath("/admin/profile");
+    return { notice: "Your email address is verified." };
+  } catch (error) {
+    return { error: error instanceof ApiError && error.status === 503 ? error.message : signInError(error) };
+  }
+}
+
+export async function resetAccountPassword(_: FormState, form: FormData): Promise<FormState> {
+  const password = form.get("new_password");
+  if (typeof password !== "string" || password !== form.get("confirm_password")) return { error: "The new passwords must match." };
+  try {
+    await api("/api/v1/auth/password/reset", {
+      method: "POST", body: JSON.stringify({ token: form.get("token"), new_password: password }),
+    });
+    return { notice: "Password reset. Sign in using your new password." };
+  } catch (error) {
+    return { error: error instanceof ApiError && error.status === 503 ? error.message : signInError(error) };
+  }
 }
 
 export async function signOut() {

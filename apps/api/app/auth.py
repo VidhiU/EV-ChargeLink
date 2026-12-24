@@ -14,6 +14,7 @@ from pydantic import BaseModel, SecretStr, StringConstraints, field_validator
 from psycopg.errors import UniqueViolation
 
 from app.database import Connection, Db, Row
+from app.email_links import mail_settings, queue_email_link, revoke_email_links
 from app.events import audit
 from app.schemas import DemoOperatorPhone, Email, Identity, PasswordLogin, PayoutDestination, Role, SessionStarted
 from app.tokens import decode_access_token, issue_access_token
@@ -76,6 +77,8 @@ class AccountSecurity(BaseModel):
     last_signed_in_at: datetime | None
     password_changed_at: datetime | None
     can_change_password: bool
+    email_verified_at: datetime | None
+    email_verification_available: bool
     sessions: list[ActiveSession]
     approval_revocations: int | None = None
     escalated_resolutions: int | None = None
@@ -164,6 +167,8 @@ def driver_signup(payload: DriverSignup, db: Db, response: Response, request: Re
     """, (uuid4(), payload.display_name, payload.email, password_hash.hash(payload.password))).fetchone()
     if account is None:
         raise HTTPException(409, "That email is already registered. Sign in with your existing account.")
+    if mail_settings() is not None:
+        queue_email_link(db, account["id"], payload.email, "verify_email")
     response.headers["Cache-Control"] = "no-store"
     return create_session(db, account, client_label=browser_label(request))
 
@@ -207,6 +212,8 @@ def demo_operator_signup(payload: DemoOperatorSignup, db: Db, response: Response
         raise HTTPException(409, "That demo email is already registered.")
     db.execute("INSERT INTO operator_profiles (account_id, name, operator_type, payout_destination) VALUES (%s,%s,%s,%s)",
                (account["id"], payload.company, payload.operator_type, payload.payout_destination))
+    if mail_settings() is not None:
+        queue_email_link(db, account["id"], payload.email.lower(), "verify_email")
     response.headers["Cache-Control"] = "no-store"
     return create_session(db, account, client_label=browser_label(request))
 
@@ -217,7 +224,7 @@ def account_security(account: CurrentAccount, credentials: Bearer, db: Db, respo
         raise invalid_credentials()
     digest = token_digest(credentials.credentials)
     details = db.execute("""
-        SELECT id, role, demo_only, display_name, email, phone, created_at, last_signed_in_at, password_changed_at
+        SELECT id, role, demo_only, display_name, email, phone, created_at, last_signed_in_at, password_changed_at, email_verified_at
         FROM accounts WHERE id = %s
     """, (account["id"],)).fetchone()
     sessions = db.execute("""
@@ -233,7 +240,9 @@ def account_security(account: CurrentAccount, credentials: Bearer, db: Db, respo
         """, (account["id"],)).fetchone()
         details.update(activity)
     response.headers["Cache-Control"] = "no-store"
-    return AccountSecurity(**details, can_change_password=not shared_demo_account(details), sessions=sessions)
+    can_change_password = not shared_demo_account(details)
+    return AccountSecurity(**details, can_change_password=can_change_password,
+                           email_verification_available=can_change_password and mail_settings() is not None, sessions=sessions)
 
 
 def lock_current_session(db: Connection, account: Row, credentials: Bearer) -> tuple[Row, Row]:
@@ -264,6 +273,7 @@ def change_password(payload: PasswordChange, account: CurrentAccount, credential
     db.execute("UPDATE accounts SET password_hash = %s, password_changed_at = now() WHERE id = %s",
                (password_hash.hash(new), account["id"]))
     db.execute("DELETE FROM auth_sessions WHERE account_id = %s", (account["id"],))
+    revoke_email_links(db, account["id"], "reset_password")
     audit(db, "account_password_changed", account["id"], account["id"])
     response.headers["Cache-Control"] = "no-store"
     return create_session(db, locked, client_label=session["client_label"])

@@ -76,7 +76,7 @@ class ChargerBatchTests(unittest.TestCase):
             self.assertEqual(response.status, expected, f"Unexpected status for {path}")
             body = response.read()
             if binary:
-                self.assertEqual(response.headers["Content-Type"], "image/jpeg")
+                self.assertEqual(response.headers["Content-Type"], "image/jpeg" if binary is True else binary)
                 self.assertEqual(response.headers["Cache-Control"], "private, no-store")
                 return body
             return json.loads(body) if body else None
@@ -128,6 +128,7 @@ class ChargerBatchTests(unittest.TestCase):
                             self.check_operator_booking_history()
                             self.check_driver_booking_history()
                             self.check_technical_verification()
+                            self.check_complaint_photos_and_charger_retirement()
                             self.check_account_security()
                         finally:
                             server.terminate()
@@ -1169,6 +1170,107 @@ class ChargerBatchTests(unittest.TestCase):
         self.assertEqual(self.call("/driver/stations?place=TechnicalDuplicate", driver), [])
         trail = self.call("/admin/audit/history?" + urlencode({"target_id":duplicate["revision_id"], "source":"ai"}), admin)["entries"]
         self.assertTrue(any(event["data"].get("technical_checks") for event in trail))
+
+    def check_complaint_photos_and_charger_retirement(self):
+        tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
+                                                           "password": f"{role}-demo-only"})["token"]
+                  for role in ("admin", "operator", "driver")}
+        admin, operator, driver = (tokens[role] for role in ("admin", "operator", "driver"))
+        other_operator = self.call("/auth/operator/signup", payload={"display_name": "Other Retirement Operator",
+            "company": "Retirement test", "operator_type": "authorized", "email": "retire-other@example.test",
+            "password": "sample-operator-password"}, expected=201)["token"]
+        other_driver = self.call("/auth/driver/signup", payload={"display_name": "Other Complaint Driver",
+            "email": "complaint-other@example.test", "password": "sample-driver-password"}, expected=201)["token"]
+        station_id = str(demo_id("station"))
+        station_path = f"/operator/stations/{station_id}"
+        day = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
+        fields = charger("retirement", 45, 40000, day.weekday())
+        bay = self.call(station_path + "/chargers", operator, fields, expected=201)["id"]
+        retire_path = f"/operator/chargers/{bay}/retire"
+        reason = {"reason": "Synthetic equipment retirement"}
+        self.call(retire_path, driver, reason, expected=403)
+        self.call(retire_path, other_operator, reason, expected=404)
+        self.call(retire_path, operator, reason, expected=409)
+        self.verify(1)
+        listing = next(row for row in self.call("/operator/stations", operator) if row["id"] == station_id)
+        revision = next(row for row in listing["chargers"] if row["id"] == bay)
+        if revision["approval_status"] != "approved":
+            self.call(f"/admin/reviews/charger/{revision['revision_id']}", admin, {"action": "approve"}, expected=204)
+        slots = self.call(f"/driver/chargers/{bay}/slots?day={day}", driver)
+
+        def hold(index, paid=False):
+            booking = self.call("/driver/bookings", driver, {"charger_id": bay, "vehicle_id": str(demo_id("vehicle")),
+                "starts_at": slots[index]["starts_at"], "request_id": str(uuid4())}, expected=201)["id"]
+            if paid:
+                self.call(f"/driver/bookings/{booking}/test-payment", driver, {"result": "success", "request_id": str(uuid4())})
+            return booking
+
+        historical = hold(0, paid=True)
+        confirmed = hold(1, paid=True)
+        pending = hold(2)
+        with connect() as db:
+            db.execute("UPDATE booking_slots SET starts_at = now() - interval '2 hours' WHERE id = (SELECT slot_id FROM bookings WHERE id = %s)",
+                       (historical,))
+            db.execute("UPDATE bookings SET release_eligible_at = now() + interval '4 hours' WHERE id = %s", (historical,))
+        complaint_path = f"/driver/bookings/{historical}/complaint"
+        first, second = (dict(photo(slot, color)) for slot, color in ((1, "yellow"), (2, "purple")))
+        first.pop("slot")
+        second.pop("slot")
+        report = {"category": "charger_fault", "description": "Synthetic complaint evidence"}
+        self.call(complaint_path, driver, {**report, "photos": [first] * 5}, expected=422)
+        self.call(complaint_path, driver, {**report, "photos": [first, {**second, "base64": "aW52YWxpZA=="}]}, expected=422)
+        self.assertEqual(self.call(f"/complaints?booking_id={historical}", driver), [])
+        complaint = self.call(complaint_path, driver, {**report, "photos": [first, second]}, expected=201)["id"]
+        self.call(complaint_path, driver, report, expected=409)
+        for actor in (driver, operator, admin):
+            item = self.call(f"/complaints?booking_id={historical}", actor)[0]
+            self.assertEqual([row["filename"] for row in item["photos"]], [first["filename"], second["filename"]])
+            self.assertTrue(all(row["has_preview"] for row in item["photos"]))
+            preview = self.call(f"/complaints/{complaint}/photos/2?preview=true", actor, binary=True)
+            with Image.open(BytesIO(preview)) as image:
+                self.assertEqual(len(image.getexif()), 0)
+            original = self.call(f"/complaints/{complaint}/photos/1", actor, binary="application/octet-stream")
+            self.assertEqual(original, base64.b64decode(first["base64"]))
+            self.assertEqual(self.call(f"/complaints/{complaint}/photo", actor, binary="application/octet-stream"), original)
+        for actor in (other_driver, other_operator):
+            self.call(f"/complaints/{complaint}/photos/1?preview=true", actor, expected=404)
+            self.call(f"/complaints/{complaint}/photos/1", actor, expected=404)
+        self.call(f"/complaints/{complaint}/photos/1", expected=401)
+        self.call(f"/complaints/{complaint}/photos/4", driver, expected=404)
+        detail = self.call(f"/operator/bookings/{historical}", operator)
+        self.assertEqual(len(detail["complaint"]["photos"]), 2)
+
+        self.call(retire_path, operator, reason, expected=409)
+        self.assertEqual(self.call(f"/driver/bookings/{pending}", driver)["status"], "pending_payment")
+        self.call(f"/operator/bookings/{confirmed}/cancel", operator,
+                  {"category": "charger_fault", "reason": "Synthetic equipment replacement"}, expected=204)
+        before = self.call(f"/driver/bookings/{historical}", driver)
+        self.call(retire_path, operator, reason, expected=204)
+        self.call(retire_path, operator, reason, expected=204)
+        self.assertEqual(self.call(f"/driver/bookings/{pending}", driver)["status"], "expired")
+        self.call(f"/driver/bookings/{pending}/test-payment", driver,
+                  {"result": "success", "request_id": str(uuid4())}, expected=409)
+        self.call(f"/operator/chargers/{bay}/availability/active", operator, {}, expected=409)
+        self.call(f"/driver/chargers/{bay}/slots?day={day}", driver, expected=404)
+        self.call("/driver/bookings", driver, {"charger_id": bay, "vehicle_id": str(demo_id("vehicle")),
+                  "starts_at": slots[3]["starts_at"], "request_id": str(uuid4())}, expected=404)
+        listing = next(row for row in self.call("/operator/stations", operator) if row["id"] == station_id)
+        self.assertNotIn(bay, {row["id"] for row in listing["chargers"]})
+        self.assertIn(bay, {row["id"] for row in listing["retired_chargers"]})
+        self.assertNotIn(bay, {row["id"] for row in self.call(f"/driver/stations/{station_id}", driver)["chargers"]})
+        self.assertEqual(self.call(f"/driver/bookings/{historical}", driver), before)
+        self.assertEqual(self.call(f"/operator/bookings/{historical}", operator)["complaint"]["photos"], detail["complaint"]["photos"])
+        self.assertEqual(self.call(f"/driver/bookings/{confirmed}", driver)["refund_paise"], 40000)
+        account = self.call(f"/admin/accounts/{demo_id('operator')}", admin)
+        admin_station = next(row for row in account["stations"] if row["id"] == station_id)
+        self.assertTrue(next(row for row in admin_station["chargers"] if row["id"] == bay)["archived_at"])
+        self.assertIn(revision["revision_id"], admin_station["charger_approvals"])
+        events = self.call(f"/admin/audit/history?target_id={bay}", admin)["entries"]
+        self.assertEqual([event["action"] for event in events], ["charger_retired"])
+        self.call(f"/admin/approvals/charger/{revision['revision_id']}/revoke", admin,
+                  {"reason": "Synthetic historical approval review"}, expected=204)
+        self.assertEqual(self.call(f"/driver/bookings/{historical}", driver), before)
+        self.call(f"/operator/chargers/{bay}/availability/active", operator, {}, expected=409)
 
     def check_account_security(self):
         old_password, new_password = "sample-security-password", "updated-security-password"

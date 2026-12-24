@@ -287,7 +287,8 @@ REJECTION_SOURCE = """
 REJECTIONS = """
     SELECT d.id, d.reason, d.created_at, d.station_revision_id, d.charger_revision_id,
            coalesce(sr.name, concat(cr.connector_type,' charger')) AS name,
-           coalesce(sr.approval_status, cr.approval_status) AS current_status, t.operator_id,
+           CASE WHEN t.archived_at IS NOT NULL OR c.archived_at IS NOT NULL THEN 'archived'
+                ELSE coalesce(sr.approval_status, cr.approval_status) END AS current_status, t.operator_id,
            t.id AS station_id, c.id AS charger_id, a.status AS appeal_status, a.id AS appeal_id,
            a.reason AS appeal_reason, a.decision_reason
 """ + REJECTION_SOURCE + " WHERE d.decision='rejected'"
@@ -311,8 +312,10 @@ def request_appeal(decision_id: UUID, payload: AppealInput, operator: Operator, 
                           (decision_id, operator["id"])).fetchone()
     if decision is None or decision["current_status"] != "rejected":
         raise HTTPException(409, "Only the latest rejection can be appealed.")
-    table = "SELECT id FROM stations WHERE id=%s FOR UPDATE" if decision["station_revision_id"] else "SELECT id FROM chargers WHERE id=%s FOR UPDATE"
-    db.execute(table, (decision["station_id"] if decision["station_revision_id"] else decision["charger_id"],)).fetchone()
+    table = ("SELECT id FROM stations WHERE id=%s AND archived_at IS NULL FOR UPDATE" if decision["station_revision_id"]
+             else "SELECT id FROM chargers WHERE id=%s AND archived_at IS NULL FOR UPDATE")
+    if not db.execute(table, (decision["station_id"] if decision["station_revision_id"] else decision["charger_id"],)).fetchone():
+        raise HTTPException(409, "Archived listings cannot be appealed.")
     newer = db.execute("""
         SELECT 1 FROM station_revisions x JOIN station_revisions y ON x.station_id=y.station_id
         WHERE y.id=%s AND (x.created_at,x.id)>(y.created_at,y.id)

@@ -4,6 +4,7 @@ import type { Identity, Role, Schema } from "@/lib/contracts";
 import { complaintTool, operatorTool } from "./operations-actions";
 import { WorkflowForm } from "./workflow-form";
 import { WorkspaceHeader } from "./workspace-header";
+import { ComplaintPhotos } from "./complaint-photos";
 
 export function OperationsPage({ account, active, title, children }: {
   account: Identity; active: string; title: string; children: React.ReactNode;
@@ -45,7 +46,7 @@ export function ComplaintCard({ item, role, onBookingPage = false }: { item: Com
       {role !== "driver" && ` · ${item.driver_first_name}`}</p>
     <p className="muted">Assigned to {titleCase(item.assigned_to)} · Booking {item.booking_id}</p>
     <p>{item.description}</p>
-    {item.filename && <a className="outline-button" href={`/api/complaint-photo/${item.id}`}>Download attachment</a>}
+    <ComplaintPhotos complaintId={item.id} photos={item.photos} />
     <ul className="activity-list">{item.events.map((event, i) => <li key={`${event.created_at}-${i}`}>
       <strong>{titleCase(event.action)}</strong> · {titleCase(event.role)} · {istDate(event.created_at)} · {istTime(event.created_at)} IST
       {event.remark && <p>{event.remark}</p>}
