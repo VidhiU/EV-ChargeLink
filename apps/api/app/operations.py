@@ -18,6 +18,8 @@ from app.events import audit, notify, notify_admins
 from app.evidence import SampleProof, decode_proof
 from app.gallery import normalize_photo
 from app.listings import REVIEW_STATES, owned_station
+from app.payment_gateway import GatewayError, payout_config, payout_provider
+from app.payment_processing import local_event, request_gateway_refund
 from app.schemas import AdminMoneySummary, PayoutDestination, PhotoSlot
 
 router = APIRouter(tags=["operations"])
@@ -119,6 +121,8 @@ class WithdrawalRecord(BaseModel):
     status: WithdrawalStatus
     payout_destination: PayoutDestination
     payout_reference: str | None
+    payout_provider: str | None = None
+    payout_status: str | None = None
     reason: str | None
     decided_by: UUID | None
     decided_at: datetime | None
@@ -129,7 +133,7 @@ class AdminWithdrawalRecord(WithdrawalRecord):
     operator_name: str
 
 
-EscrowState = Literal["held", "released", "refunded"]
+EscrowState = Literal["held", "released", "refunded", "refund_pending", "refund_failed"]
 CancellationFilter = Literal["any", "operator", "admin"]
 
 
@@ -160,6 +164,9 @@ class PaymentRecord(BaseModel):
     cancellation_reason: str | None
     cancelled_at: datetime | None = None
     cancelled_by_role: str | None = None
+    payment_provider: str | None = None
+    payment_reference: str | None = None
+    refund_reference: str | None = None
 
 
 class WalletSummary(BaseModel):
@@ -191,6 +198,15 @@ BOOKING_OWNER = """
 
 
 def refund_booking(db: Connection, booking: Row, reason: str) -> None:
+    if db.execute("SELECT 1 FROM booking_refunds WHERE booking_id = %s", (booking["id"],)).fetchone():
+        return
+    payment = db.execute("""
+        SELECT g.* FROM payment_attempts p JOIN gateway_payments g ON g.id = p.gateway_payment_id
+        WHERE p.booking_id = %s AND p.status = 'captured' AND g.accepted
+    """, (booking["id"],)).fetchone()
+    if payment:
+        request_gateway_refund(db, payment, booking, reason, "booking")
+        return
     result = db.execute("""
         INSERT INTO booking_refunds (booking_id, amount_paise, reason) VALUES (%s,%s,%s)
         ON CONFLICT (booking_id) DO NOTHING RETURNING booking_id
@@ -209,7 +225,7 @@ def cancel_booking(db: Connection, booking: Row, actor_id: UUID, reason: str) ->
     """, (booking["id"],)).fetchone()
     if complaint:
         db.execute("INSERT INTO complaint_events (id, complaint_id, actor_id, action, remark) VALUES (%s,%s,%s,%s,%s)",
-                   (uuid4(), complaint["id"], actor_id, "resolved", "Booking cancelled with a full refund."))
+                   (uuid4(), complaint["id"], actor_id, "resolved", "Booking cancelled and a full refund requested."))
     refund_booking(db, booking, reason)
     notify(db, booking["driver_id"], f"cancel:{booking['id']}", f"Your booking was cancelled. {reason}",
            f"/driver/bookings/{booking['id']}")
@@ -463,7 +479,10 @@ def decide_complaint(complaint_id: UUID, payload: ComplaintDecision, actor: Curr
         state = "resolved" if action == "resolve" else "rejected"
         if action == "resolve":
             refund_booking(db, booking, payload.remark or "Charging complaint resolved.")
-            db.execute("UPDATE bookings SET status = 'completed', settled_at = now() WHERE id = %s", (booking["id"],))
+            db.execute("""
+                UPDATE bookings SET status = 'completed', settled_at = coalesce(settled_at, now()) WHERE id = %s
+                AND EXISTS (SELECT 1 FROM booking_refunds WHERE booking_id = %s AND status = 'processed')
+            """, (booking["id"], booking["id"]))
         elif role == "operator":
             hours = db.execute("SELECT escalation_hours FROM platform_settings WHERE id").fetchone()["escalation_hours"]
             until = now + timedelta(hours=hours)
@@ -486,17 +505,20 @@ def complete_bookings(db: Connection) -> None:
         WHERE b.status = 'confirmed' AND b.release_eligible_at <= now()
           AND NOT EXISTS (SELECT 1 FROM complaints q WHERE q.booking_id = b.id
               AND (q.status IN ('raised','under_review') OR (q.status = 'rejected' AND q.appeal_until > now())))
+          AND NOT EXISTS (SELECT 1 FROM booking_refunds r WHERE r.booking_id = b.id AND r.status <> 'processed')
         ORDER BY b.release_eligible_at LIMIT 100 FOR UPDATE OF b SKIP LOCKED
     """).fetchall()
     for booking in candidates:
         blocked = db.execute("""
             SELECT 1 FROM complaints WHERE booking_id = %s AND
                 (status IN ('raised','under_review') OR (status = 'rejected' AND appeal_until > now()))
-        """, (booking["id"],)).fetchone()
+            UNION ALL SELECT 1 FROM booking_refunds WHERE booking_id = %s AND status <> 'processed'
+        """, (booking["id"], booking["id"])).fetchone()
         if blocked:
             continue
         db.execute("UPDATE bookings SET status = 'completed', settled_at = now() WHERE id = %s", (booking["id"],))
-        notify(db, booking["operator_id"], f"released:{booking['id']}", "Booking proceeds moved to your redeemable balance.", "/operator/wallet")
+        if not db.execute("SELECT 1 FROM booking_refunds WHERE booking_id = %s", (booking["id"],)).fetchone():
+            notify(db, booking["operator_id"], f"released:{booking['id']}", "Booking proceeds moved to your redeemable balance.", "/operator/wallet")
 
 
 def booking_reminders(db: Connection) -> None:
@@ -571,16 +593,33 @@ def withdrawals(_: Admin, db: Db) -> list[AdminWithdrawalRecord]:
 
 @router.post("/admin/withdrawals/{request_id}", status_code=204)
 def decide_withdrawal(request_id: UUID, payload: WithdrawalDecision, admin: Admin, db: Db) -> None:
-    row = db.execute("""
-        UPDATE withdrawals SET status = %s, reason = %s, decided_by = %s, decided_at = now(), payout_reference = %s
-        WHERE id = %s AND status = 'requested' RETURNING operator_id
-    """, (payload.action, payload.reason, admin["id"], f"DEMO-{request_id}" if payload.action == "paid" else None,
-          request_id)).fetchone()
-    if not row:
+    row = db.execute("SELECT * FROM withdrawals WHERE id = %s FOR UPDATE", (request_id,)).fetchone()
+    if not row or row["status"] != "requested" or row["payout_status"] is not None:
         raise HTTPException(409, "This withdrawal has already been processed or is unavailable.")
-    notify(db, row["operator_id"], f"withdrawal:{request_id}:{payload.action}",
-           f"Your test withdrawal was marked {payload.action}.", "/operator/withdrawals")
-    audit(db, f"withdrawal_{payload.action}", request_id, admin["id"], payload.reason)
+    if payload.action == "rejected":
+        db.execute("UPDATE withdrawals SET status = 'rejected', reason = %s, decided_by = %s, decided_at = now() WHERE id = %s",
+                   (payload.reason, admin["id"], request_id))
+        notify(db, row["operator_id"], f"withdrawal:{request_id}:rejected", "Your test withdrawal was rejected.", "/operator/withdrawals")
+        audit(db, "withdrawal_rejected", request_id, admin["id"], payload.reason)
+    else:
+        try:
+            provider = payout_provider()
+            config = payout_config() if provider == "razorpayx_test" else None
+        except GatewayError as error:
+            raise HTTPException(503, str(error)) from error
+        db.execute("""
+            UPDATE withdrawals SET reason = %s, decided_by = %s, decided_at = now(), payout_provider = %s,
+                payout_status = 'queued', payout_next_check_at = now(), payout_account_number = %s, payout_fund_account_id = %s
+            WHERE id = %s
+        """, (payload.reason, admin["id"], provider, config.account_number if config else None,
+              config.fund_accounts[row["payout_destination"]] if config else None, request_id))
+        if provider == "local_test":
+            local_event(db, "payout.processed", "payout", {"id": f"DEMO-{request_id}", "amount": row["amount_paise"],
+                        "currency": "INR", "status": "processed", "reference_id": str(request_id)})
+            audit(db, "withdrawal_paid", request_id, admin["id"], payload.reason)
+        else:
+            audit(db, "withdrawal_approved", request_id, admin["id"], payload.reason)
+            notify(db, row["operator_id"], f"withdrawal:{request_id}:queued", "Your test payout was approved and queued.", "/operator/withdrawals")
     db.commit()
 
 
@@ -614,11 +653,18 @@ PAYMENT_RECORDS = """
                b.cancelled_at, actor.cancelled_by_role,
                b.amount_paise - b.commission_paise AS operator_share_paise, b.settled_at,
                b.snapshot->>'station_name' AS station_name, t.operator_id, o.name AS operator_name,
-               CASE WHEN r.booking_id IS NOT NULL THEN 'refunded' WHEN b.status = 'completed' THEN 'released'
-                    ELSE 'held' END AS escrow_status, r.created_at AS refunded_at, r.amount_paise AS refund_amount_paise
+               CASE WHEN r.status = 'pending' THEN 'refund_pending' WHEN r.status = 'failed' THEN 'refund_failed'
+                    WHEN r.booking_id IS NOT NULL THEN 'refunded' WHEN b.status = 'completed' THEN 'released'
+                    ELSE 'held' END AS escrow_status,
+               CASE WHEN r.gateway_refund_id IS NULL THEN r.created_at ELSE r.processed_at END AS refunded_at,
+               r.amount_paise AS refund_amount_paise, gp.provider AS payment_provider, gp.provider_reference AS payment_reference,
+               gr.provider_reference AS refund_reference
         FROM bookings b JOIN booking_slots s ON s.id = b.slot_id JOIN chargers c ON c.id = s.charger_id
         JOIN stations t ON t.id = c.station_id JOIN operator_profiles o ON o.account_id = t.operator_id
         LEFT JOIN booking_refunds r ON r.booking_id = b.id
+        LEFT JOIN payment_attempts pa ON pa.booking_id = b.id AND pa.status = 'captured'
+        LEFT JOIN gateway_payments gp ON gp.id = pa.gateway_payment_id
+        LEFT JOIN gateway_refunds gr ON gr.id = r.gateway_refund_id
         LEFT JOIN LATERAL (
             SELECT a.role AS cancelled_by_role FROM audit_log l LEFT JOIN accounts a ON a.id = l.actor_id
             WHERE l.target_id = b.id AND l.action = 'booking_cancelled' AND b.status = 'cancelled'
@@ -678,6 +724,9 @@ PAYMENT_CSV_COLUMNS = (
     ("settled_at", "Settled at (IST)"),
     ("refunded_at", "Refunded at (IST)"),
     ("refund_amount_paise", "Refund amount (paise)"),
+    ("payment_provider", "Payment provider"),
+    ("payment_reference", "Payment gateway reference"),
+    ("refund_reference", "Refund gateway reference"),
     ("cancelled_at", "Cancelled at (IST)"),
     ("cancelled_by_role", "Cancelled by"),
     ("cancellation_reason", "Cancellation reason"),
@@ -737,7 +786,12 @@ def platform_money(db: Connection) -> AdminMoneySummary:
         SELECT coalesce(sum(b.amount_paise) FILTER (WHERE b.status = 'confirmed'), 0) AS held_paise,
                coalesce(sum(b.commission_paise) FILTER (WHERE b.status = 'completed'), 0) AS commission_paise,
                (SELECT coalesce(sum(amount_paise), 0) FROM withdrawals WHERE status = 'paid') AS paid_out_paise,
-               (SELECT coalesce(sum(amount_paise), 0) FROM booking_refunds) AS refunded_paise
+               (SELECT coalesce(sum(amount_paise), 0) FROM booking_refunds WHERE status = 'processed')
+                + (SELECT coalesce(sum(amount_paise), 0) FROM gateway_refunds WHERE kind = 'extra_capture' AND status = 'processed') AS refunded_paise,
+               (SELECT coalesce(sum(amount_paise), 0) FROM booking_refunds WHERE status = 'pending')
+                + (SELECT coalesce(sum(amount_paise), 0) FROM gateway_refunds WHERE kind = 'extra_capture' AND status IN ('queued','processing')) AS refund_pending_paise,
+               (SELECT coalesce(sum(amount_paise), 0) FROM booking_refunds WHERE status = 'failed')
+                + (SELECT coalesce(sum(amount_paise), 0) FROM gateway_refunds WHERE kind = 'extra_capture' AND status = 'failed') AS refund_failed_paise
         FROM bookings b
         WHERE b.status IN ('confirmed', 'completed')
           AND NOT EXISTS (SELECT 1 FROM booking_refunds r WHERE r.booking_id = b.id)

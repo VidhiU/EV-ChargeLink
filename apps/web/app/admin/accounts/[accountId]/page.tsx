@@ -100,9 +100,9 @@ export default async function AccountDetailsPage({ params, searchParams }: {
     </section><section id="user-payments" className="surface roomy stack-list"><h2>Payment history</h2>
       {!history.payments.entries.length && <Empty>No payment activity.</Empty>}
       <ul className="activity-list">{history.payments.entries.map((entry) => <li key={`${entry.kind}-${entry.id}`}>
-        <div className="card-heading"><strong>{entry.station_name}</strong><Status status={entry.kind === "payment" ? "paid" : entry.kind === "refund" ? "refunded" : "declined"} /></div>
+        <div className="card-heading"><strong>{entry.station_name}</strong><Status status={entry.kind === "payment" ? "paid" : entry.kind === "refund" ? entry.refund_status === "pending" ? "refund_pending" : entry.refund_status === "failed" ? "refund_failed" : "refunded" : "declined"} /></div>
         <p>{rupees(entry.amount_paise)} · {istDate(entry.occurred_at)} · {istTime(entry.occurred_at)} IST</p>
-        <p className="muted">Booking {entry.booking_id}</p>{entry.payment_reference && <p className="muted">Test reference {entry.payment_reference}</p>}
+        <p className="muted">Booking {entry.booking_id}</p>{(entry.gateway_reference || entry.payment_reference) && <p className="muted">Test reference {entry.gateway_reference || entry.payment_reference}</p>}
       </li>)}</ul>
       {(pages.payment_cursor || history.payments.older_cursor) && <nav className="inline-form" aria-label="User payment history pages">
         {pages.payment_cursor && <Link className="outline-button" href={pageLink("payment_cursor", undefined, "#user-payments")}>Newest entries</Link>}

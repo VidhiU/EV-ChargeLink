@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
 from psycopg.types.json import Jsonb
 
-from app.auth import Driver, Operator, require_development
+from app.auth import Driver, Operator
 from app.complaint_photos import ComplaintPhotoSummary, photos_by_complaint
 from app.database import Connection, Db, Row
 from app.events import notify
@@ -90,9 +90,18 @@ class BookingView(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     refund_paise: int | None = None
+    refund_status: str | None = None
     cancellation_reason: str | None = None
     complaint_status: str | None = None
     can_report_issue: bool = False
+
+
+class ExtraRefundView(BaseModel):
+    payment_reference: str
+    refund_reference: str | None
+    amount_paise: int
+    status: str
+    reason: str
 
 
 class DriverBookingDetail(BookingView):
@@ -100,6 +109,10 @@ class DriverBookingDetail(BookingView):
     paid_at: datetime | None
     refunded_at: datetime | None
     refund_reason: str | None
+    payment_provider: str | None = None
+    gateway_payment_reference: str | None = None
+    gateway_refund_reference: str | None = None
+    extra_refunds: list[ExtraRefundView] = Field(default_factory=list)
 
 
 class OperatorBookingView(BookingView):
@@ -131,12 +144,12 @@ class OperatorBookingDetail(OperatorBookingView):
 
 
 class TestPaymentInput(BaseModel):
-    result: Literal["success", "decline"]
+    result: Literal["success", "decline", "delay"]
     request_id: UUID
 
 
 class TestPaymentView(BaseModel):
-    attempt_status: Literal["captured", "declined"]
+    attempt_status: Literal["captured", "declined", "authorized"]
     booking: BookingView
 
 
@@ -170,7 +183,7 @@ class DriverBookingPage(BaseModel):
 class OperatorHistoryFilters(BookingHistoryFilters):
     station_id: UUID | None = None
     charger_id: UUID | None = None
-    payment_status: Literal["test_paid", "refunded"] | None = None
+    payment_status: Literal["test_paid", "refunded", "refund_pending", "refund_failed"] | None = None
     complaint_status: Literal["none", "raised", "under_review", "rejected", "resolved", "withdrawn"] | None = None
     sort: Literal["newest", "oldest"] = "newest"
 
@@ -436,6 +449,7 @@ def booking_view(booking: Row, *, operator: bool = False, now: datetime | None =
     data = booking["snapshot"]
     reveal = operator or data["station_type"] == "authorized" or booking["confirmed_at"] is not None
     refund = booking.get("refund_paise")
+    refund_status = booking.get("refund_status")
     complaint_status = booking.get("complaint_status")
     return BookingView(
         id=booking["id"], status=state, station_name=data["station_name"],
@@ -446,8 +460,9 @@ def booking_view(booking: Row, *, operator: bool = False, now: datetime | None =
         vehicle_max_dc_kw=data.get("vehicle_max_dc_kw"),
         starts_at=booking["starts_at"], ends_at=booking["starts_at"] + HOUR, hold_expires_at=booking["hold_expires_at"],
         amount_paise=booking["amount_paise"],
-        payment_status="refunded" if refund else "test_paid" if booking["confirmed_at"] else "unpaid",
-        refund_paise=refund, cancellation_reason=booking.get("cancellation_reason"),
+        payment_status={"pending": "refund_pending", "failed": "refund_failed"}.get(refund_status, "refunded") if refund
+        else "test_paid" if booking["confirmed_at"] else "unpaid",
+        refund_paise=refund, refund_status=refund_status, cancellation_reason=booking.get("cancellation_reason"),
         complaint_status=complaint_status,
         can_report_issue=(state == "confirmed" and complaint_status is None
                           and booking["starts_at"] <= now < booking["release_eligible_at"]),
@@ -456,8 +471,10 @@ def booking_view(booking: Row, *, operator: bool = False, now: datetime | None =
 
 
 BOOKING_DETAILS = """
-    SELECT b.*, s.starts_at, s.charger_id, r.amount_paise AS refund_paise,
-           r.created_at AS refunded_at, r.reason AS refund_reason, co.status AS complaint_status
+    SELECT b.*, s.starts_at, s.charger_id, r.amount_paise AS refund_paise, r.status AS refund_status,
+           CASE WHEN r.gateway_refund_id IS NULL THEN r.created_at ELSE r.processed_at END AS refunded_at,
+           r.reason AS refund_reason, co.status AS complaint_status,
+           (SELECT provider_reference FROM gateway_refunds WHERE id = r.gateway_refund_id) AS gateway_refund_reference
     FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
     LEFT JOIN complaints co ON co.booking_id = b.id
 """
@@ -590,13 +607,22 @@ def get_booking(booking_id: UUID, driver: Driver, db: Db) -> DriverBookingDetail
     payment = None
     if booking["confirmed_at"] is not None:
         payment = db.execute("""
-            SELECT p.id, p.created_at FROM payment_attempts p JOIN bookings b ON b.id = p.booking_id
+            SELECT p.id, p.created_at, g.provider, g.provider_reference FROM payment_attempts p JOIN bookings b ON b.id = p.booking_id
+            LEFT JOIN gateway_payments g ON g.id = p.gateway_payment_id
             WHERE b.id = %s AND b.driver_id = %s AND p.status = 'captured'
         """, (booking_id, driver["id"])).fetchone()
+    extra_refunds = db.execute("""
+        SELECT p.provider_reference AS payment_reference, r.provider_reference AS refund_reference,
+               r.amount_paise, r.status, r.reason FROM gateway_refunds r JOIN gateway_payments p ON p.id = r.payment_id
+        WHERE p.booking_id = %s AND r.kind = 'extra_capture' ORDER BY r.created_at
+    """, (booking_id,)).fetchall()
     return DriverBookingDetail(
         **booking_view(booking).model_dump(), payment_reference=payment["id"] if payment else None,
         paid_at=payment["created_at"] if payment else booking["confirmed_at"],
         refunded_at=booking["refunded_at"], refund_reason=booking["refund_reason"],
+        payment_provider=payment["provider"] if payment else None,
+        gateway_payment_reference=payment["provider_reference"] if payment else None,
+        gateway_refund_reference=booking["gateway_refund_reference"], extra_refunds=extra_refunds,
     )
 
 
@@ -610,42 +636,8 @@ def get_driver_bookings(driver: Driver, db: Db, filters: Annotated[BookingHistor
     return [booking_view(row, now=now) for row in rows]
 
 
-@router.post("/driver/bookings/{booking_id}/test-payment")
-def pay_booking(booking_id: UUID, payload: TestPaymentInput, driver: Driver, db: Db) -> TestPaymentView:
-    require_development()
-    booking = driver_booking(db, driver["id"], booking_id, lock=True)
-    attempt = db.execute("SELECT status FROM payment_attempts WHERE booking_id = %s AND request_id = %s",
-                         (booking_id, payload.request_id)).fetchone()
-    if attempt is not None:
-        return TestPaymentView(attempt_status=attempt["status"], booking=booking_view(booking))
-    if booking["confirmed_at"] is not None:
-        return TestPaymentView(attempt_status="captured", booking=booking_view(booking))
-    now = datetime.now(UTC)
-    if booking["status"] != "pending_payment" or booking["hold_expires_at"] <= now:
-        if booking["status"] == "pending_payment":
-            db.execute("UPDATE bookings SET status = 'expired' WHERE id = %s", (booking_id,))
-            db.commit()
-        raise HTTPException(409, "The hold has expired. Choose another available slot.")
-    status = "captured" if payload.result == "success" else "declined"
-    db.execute("""
-        INSERT INTO payment_attempts (id, booking_id, request_id, status, amount_paise)
-        VALUES (%s, %s, %s, %s, %s)
-    """, (uuid4(), booking_id, payload.request_id, status, booking["amount_paise"]))
-    if status == "captured":
-        db.execute("UPDATE bookings SET status = 'confirmed', confirmed_at = %s WHERE id = %s", (now, booking_id))
-        booking.update(status="confirmed", confirmed_at=now)
-        operator = db.execute("""
-            SELECT s.operator_id FROM chargers c JOIN stations s ON s.id = c.station_id WHERE c.id = %s
-        """, (booking["charger_id"],)).fetchone()
-        notify(db, driver["id"], f"confirmed:{booking_id}", "Your charging reservation is confirmed.",
-               f"/driver/bookings/{booking_id}")
-        notify(db, operator["operator_id"], f"confirmed:{booking_id}", "A driver confirmed a new reservation.", "/operator/bookings")
-    db.commit()
-    return TestPaymentView(attempt_status=status, booking=booking_view(booking))
-
-
 OPERATOR_BOOKING_COLUMNS = """
-    b.*, s.starts_at, a.display_name, a.phone, r.amount_paise AS refund_paise, co.status AS complaint_status
+    b.*, s.starts_at, a.display_name, a.phone, r.amount_paise AS refund_paise, r.status AS refund_status, co.status AS complaint_status
 """
 OPERATOR_BOOKING_FROM = """
         FROM bookings b JOIN booking_slots s ON s.id = b.slot_id LEFT JOIN booking_refunds r ON r.booking_id = b.id
@@ -659,7 +651,8 @@ OPERATOR_BOOKING_FILTERS = """
     AND t.id = coalesce(%s, t.id) AND c.id = coalesce(%s, c.id)
     AND b.status = coalesce(%s, b.status)
     AND (%s::text IS NULL OR coalesce(co.status, 'none') = %s)
-    AND (%s::text IS NULL OR CASE WHEN r.booking_id IS NULL THEN 'test_paid' ELSE 'refunded' END = %s)
+    AND (%s::text IS NULL OR CASE WHEN r.booking_id IS NULL THEN 'test_paid' WHEN r.status = 'pending' THEN 'refund_pending'
+                                  WHEN r.status = 'failed' THEN 'refund_failed' ELSE 'refunded' END = %s)
 """ + BOOKING_DATE_FILTER
 
 
@@ -736,7 +729,7 @@ def operator_booking_history(operator: Operator, db: Db,
 @router.get("/operator/bookings/{booking_id}")
 def get_operator_booking(booking_id: UUID, operator: Operator, db: Db) -> OperatorBookingDetail:
     row = db.execute("SELECT " + OPERATOR_BOOKING_COLUMNS + """,
-        r.created_at AS refund_at, r.reason AS refund_reason,
+        CASE WHEN r.gateway_refund_id IS NULL THEN r.created_at ELSE r.processed_at END AS refund_at, r.reason AS refund_reason,
         co.id AS complaint_id, co.category, co.description, co.created_at AS complaint_created_at,
         coalesce((SELECT p.created_at FROM payment_attempts p
                   WHERE p.booking_id = b.id AND p.status = 'captured'), b.confirmed_at) AS paid_at

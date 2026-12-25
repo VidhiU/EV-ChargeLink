@@ -371,9 +371,13 @@ export async function testPayment(_: FormState, form: FormData): Promise<FormSta
   try {
     const response = await api<Schema["TestPaymentView"]>(`/api/v1/driver/bookings/${bookingId}/test-payment`, json({
       result: value(form, "result"),
-      request_id: value(form, "result") === "success" ? value(form, "request_id") : randomUUID(),
+      request_id: value(form, "result") === "decline" ? randomUUID() : value(form, "request_id"),
     }), token);
     if (response.attempt_status === "declined") return { error: "Test payment declined. You can retry before the hold expires." };
+    if (response.attempt_status === "authorized") {
+      revalidatePath(`/driver/bookings/${bookingId}`);
+      return { notice: "Test payment authorized. Waiting for the gateway to confirm capture." };
+    }
   } catch (error) {
     revalidatePath(`/driver/bookings/${bookingId}`);
     return errorState(error);
@@ -381,4 +385,25 @@ export async function testPayment(_: FormState, form: FormData): Promise<FormSta
   revalidatePath("/driver/bookings");
   revalidatePath(`/driver/bookings/${bookingId}`);
   redirect(`/driver/bookings/${bookingId}`);
+}
+
+export async function startGatewayCheckout(bookingId: string): Promise<{ checkout?: Schema["CheckoutView"]; error?: string }> {
+  const { token } = await requireWorkspace("driver");
+  try {
+    return { checkout: await api(`/api/v1/driver/bookings/${encodeURIComponent(bookingId)}/checkout`, { method: "POST" }, token) };
+  } catch (error) {
+    return errorState(error);
+  }
+}
+
+export async function verifyGatewayCheckout(bookingId: string, payment: Schema["CheckoutConfirmation"]): Promise<FormState> {
+  const { token } = await requireWorkspace("driver");
+  try {
+    const booking = await api<Schema["BookingView"]>(`/api/v1/driver/bookings/${encodeURIComponent(bookingId)}/checkout/verify`, json(payment), token);
+    revalidatePath("/driver/bookings");
+    revalidatePath(`/driver/bookings/${bookingId}`);
+    return { notice: booking.status === "confirmed" ? "Payment captured and reservation confirmed." : "Waiting for gateway reconciliation." };
+  } catch (error) {
+    return error instanceof ApiError && error.status === 503 ? { notice: "Waiting for gateway verification of the payment." } : errorState(error);
+  }
 }

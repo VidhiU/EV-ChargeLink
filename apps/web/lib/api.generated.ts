@@ -569,23 +569,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/driver/bookings/{booking_id}/test-payment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Pay Booking */
-        post: operations["pay_booking_api_v1_driver_bookings__booking_id__test_payment_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/operator/bookings": {
         parameters: {
             query?: never;
@@ -629,6 +612,92 @@ export interface paths {
         };
         /** Get Operator Booking */
         get: operations["get_operator_booking_api_v1_operator_bookings__booking_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/driver/bookings/{booking_id}/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Checkout Configuration */
+        get: operations["checkout_configuration_api_v1_driver_bookings__booking_id__checkout_get"];
+        put?: never;
+        /** Create Checkout */
+        post: operations["create_checkout_api_v1_driver_bookings__booking_id__checkout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/driver/bookings/{booking_id}/checkout/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Checkout */
+        post: operations["verify_checkout_api_v1_driver_bookings__booking_id__checkout_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/driver/bookings/{booking_id}/test-payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pay Booking */
+        post: operations["pay_booking_api_v1_driver_bookings__booking_id__test_payment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/webhooks/{gateway}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Gateway Webhook */
+        post: operations["gateway_webhook_api_v1_payments_webhooks__gateway__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payments/gateway": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gateway Overview */
+        get: operations["gateway_overview_api_v1_admin_payments_gateway_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2041,6 +2110,16 @@ export interface components {
             paid_out_paise: number;
             /** Refunded Paise */
             refunded_paise: number;
+            /**
+             * Refund Pending Paise
+             * @default 0
+             */
+            refund_pending_paise: number;
+            /**
+             * Refund Failed Paise
+             * @default 0
+             */
+            refund_failed_paise: number;
         };
         /** AdminOverview */
         AdminOverview: {
@@ -2096,6 +2175,10 @@ export interface components {
             payout_destination: "demo_wallet" | "demo_bank";
             /** Payout Reference */
             payout_reference: string | null;
+            /** Payout Provider */
+            payout_provider?: string | null;
+            /** Payout Status */
+            payout_status?: string | null;
             /** Reason */
             reason: string | null;
             /** Decided By */
@@ -2364,6 +2447,8 @@ export interface components {
             longitude?: number | null;
             /** Refund Paise */
             refund_paise?: number | null;
+            /** Refund Status */
+            refund_status?: string | null;
             /** Cancellation Reason */
             cancellation_reason?: string | null;
             /** Complaint Status */
@@ -2568,6 +2653,42 @@ export interface components {
             archived_at?: string | null;
             /** Schedule */
             schedule?: components["schemas"]["OperatingHours"][];
+        };
+        /** CheckoutConfirmation */
+        CheckoutConfirmation: {
+            /** Order Id */
+            order_id: string;
+            /** Payment Id */
+            payment_id: string;
+            /**
+             * Signature
+             * Format: password
+             */
+            signature: string;
+        };
+        /** CheckoutView */
+        CheckoutView: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "local_test" | "razorpay_test";
+            /** Order Id */
+            order_id: string | null;
+            /** Public Key */
+            public_key: string | null;
+            /** Amount Paise */
+            amount_paise: number;
+            /**
+             * Currency
+             * @default INR
+             */
+            currency: string;
+            /**
+             * Awaiting Capture
+             * @default false
+             */
+            awaiting_capture: boolean;
         };
         /** ComplaintDecision */
         ComplaintDecision: {
@@ -3070,6 +3191,8 @@ export interface components {
             longitude?: number | null;
             /** Refund Paise */
             refund_paise?: number | null;
+            /** Refund Status */
+            refund_status?: string | null;
             /** Cancellation Reason */
             cancellation_reason?: string | null;
             /** Complaint Status */
@@ -3087,6 +3210,14 @@ export interface components {
             refunded_at: string | null;
             /** Refund Reason */
             refund_reason: string | null;
+            /** Payment Provider */
+            payment_provider?: string | null;
+            /** Gateway Payment Reference */
+            gateway_payment_reference?: string | null;
+            /** Gateway Refund Reference */
+            gateway_refund_reference?: string | null;
+            /** Extra Refunds */
+            extra_refunds?: components["schemas"]["ExtraRefundView"][];
         };
         /** DriverBookingPage */
         DriverBookingPage: {
@@ -3175,6 +3306,19 @@ export interface components {
              */
             created_at: string;
         };
+        /** ExtraRefundView */
+        ExtraRefundView: {
+            /** Payment Reference */
+            payment_reference: string;
+            /** Refund Reference */
+            refund_reference: string | null;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Status */
+            status: string;
+            /** Reason */
+            reason: string;
+        };
         /** GalleryPhoto */
         GalleryPhoto: {
             /**
@@ -3195,6 +3339,39 @@ export interface components {
             base64: string;
             /** Slot */
             slot: number;
+        };
+        /** GatewayEventRecord */
+        GatewayEventRecord: {
+            /** Provider */
+            provider: string;
+            /** Event Type */
+            event_type: string;
+            /** Entity Reference */
+            entity_reference: string | null;
+            /** Outcome */
+            outcome: string;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+        };
+        /** GatewayOverview */
+        GatewayOverview: {
+            /** Checkout Provider */
+            checkout_provider: string;
+            /** Payout Provider */
+            payout_provider: string;
+            /** Waiting Captures */
+            waiting_captures: number;
+            /** Pending Refunds */
+            pending_refunds: number;
+            /** Failed Refunds */
+            failed_refunds: number;
+            /** Pending Payouts */
+            pending_payouts: number;
+            /** Events */
+            events: components["schemas"]["GatewayEventRecord"][];
         };
         /** Governance */
         Governance: {
@@ -3358,6 +3535,8 @@ export interface components {
             longitude?: number | null;
             /** Refund Paise */
             refund_paise?: number | null;
+            /** Refund Status */
+            refund_status?: string | null;
             /** Cancellation Reason */
             cancellation_reason?: string | null;
             /** Complaint Status */
@@ -3466,6 +3645,8 @@ export interface components {
             longitude?: number | null;
             /** Refund Paise */
             refund_paise?: number | null;
+            /** Refund Status */
+            refund_status?: string | null;
             /** Cancellation Reason */
             cancellation_reason?: string | null;
             /** Complaint Status */
@@ -3645,6 +3826,12 @@ export interface components {
             amount_paise: number;
             /** Payment Reference */
             payment_reference: string | null;
+            /** Gateway Reference */
+            gateway_reference?: string | null;
+            /** Payment Provider */
+            payment_provider?: string | null;
+            /** Refund Status */
+            refund_status?: string | null;
         };
         /** PaymentActivityPage */
         PaymentActivityPage: {
@@ -3688,7 +3875,7 @@ export interface components {
              * Escrow Status
              * @enum {string}
              */
-            escrow_status: "held" | "released" | "refunded";
+            escrow_status: "held" | "released" | "refunded" | "refund_pending" | "refund_failed";
             /** Refunded At */
             refunded_at: string | null;
             /** Refund Amount Paise */
@@ -3699,6 +3886,12 @@ export interface components {
             cancelled_at?: string | null;
             /** Cancelled By Role */
             cancelled_by_role?: string | null;
+            /** Payment Provider */
+            payment_provider?: string | null;
+            /** Payment Reference */
+            payment_reference?: string | null;
+            /** Refund Reference */
+            refund_reference?: string | null;
         };
         /** PlaceBounds */
         PlaceBounds: {
@@ -4185,7 +4378,7 @@ export interface components {
              * Result
              * @enum {string}
              */
-            result: "success" | "decline";
+            result: "success" | "decline" | "delay";
             /**
              * Request Id
              * Format: uuid
@@ -4198,7 +4391,7 @@ export interface components {
              * Attempt Status
              * @enum {string}
              */
-            attempt_status: "captured" | "declined";
+            attempt_status: "captured" | "declined" | "authorized";
             booking: components["schemas"]["BookingView"];
         };
         /** ValidationError */
@@ -4493,6 +4686,10 @@ export interface components {
             payout_destination: "demo_wallet" | "demo_bank";
             /** Payout Reference */
             payout_reference: string | null;
+            /** Payout Provider */
+            payout_provider?: string | null;
+            /** Payout Status */
+            payout_status?: string | null;
             /** Reason */
             reason: string | null;
             /** Decided By */
@@ -5611,41 +5808,6 @@ export interface operations {
             };
         };
     };
-    pay_booking_api_v1_driver_bookings__booking_id__test_payment_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                booking_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TestPaymentInput"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TestPaymentView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_operator_bookings_api_v1_operator_bookings_get: {
         parameters: {
             query?: {
@@ -5654,7 +5816,7 @@ export interface operations {
                 to_date?: string | null;
                 station_id?: string | null;
                 charger_id?: string | null;
-                payment_status?: ("test_paid" | "refunded") | null;
+                payment_status?: ("test_paid" | "refunded" | "refund_pending" | "refund_failed") | null;
                 complaint_status?: ("none" | "raised" | "under_review" | "rejected" | "resolved" | "withdrawn") | null;
                 sort?: "newest" | "oldest";
             };
@@ -5692,7 +5854,7 @@ export interface operations {
                 to_date?: string | null;
                 station_id?: string | null;
                 charger_id?: string | null;
-                payment_status?: ("test_paid" | "refunded") | null;
+                payment_status?: ("test_paid" | "refunded" | "refund_pending" | "refund_failed") | null;
                 complaint_status?: ("none" | "raised" | "under_review" | "rejected" | "resolved" | "withdrawn") | null;
                 sort?: "newest" | "oldest";
                 upcoming_cursor?: string | null;
@@ -5751,6 +5913,194 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    checkout_configuration_api_v1_driver_bookings__booking_id__checkout_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_checkout_api_v1_driver_bookings__booking_id__checkout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_checkout_api_v1_driver_bookings__booking_id__checkout_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pay_booking_api_v1_driver_bookings__booking_id__test_payment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestPaymentInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestPaymentView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gateway_webhook_api_v1_payments_webhooks__gateway__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Razorpay-Event-Id"?: string;
+                "X-Razorpay-Signature"?: string;
+            };
+            path: {
+                gateway: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gateway_overview_api_v1_admin_payments_gateway_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatewayOverview"];
                 };
             };
         };
@@ -6317,7 +6667,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
-                state?: ("held" | "released" | "refunded") | null;
+                state?: ("held" | "released" | "refunded" | "refund_pending" | "refund_failed") | null;
                 cancellation?: ("any" | "operator" | "admin") | null;
                 from_date?: string | null;
                 to_date?: string | null;
@@ -6353,7 +6703,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
-                state?: ("held" | "released" | "refunded") | null;
+                state?: ("held" | "released" | "refunded" | "refund_pending" | "refund_failed") | null;
                 cancellation?: ("any" | "operator" | "admin") | null;
                 from_date?: string | null;
                 to_date?: string | null;
@@ -6387,7 +6737,7 @@ export interface operations {
     export_wallet_entries_api_v1_operator_wallet_entries_export_get: {
         parameters: {
             query?: {
-                state?: ("held" | "released" | "refunded") | null;
+                state?: ("held" | "released" | "refunded" | "refund_pending" | "refund_failed") | null;
                 cancellation?: ("any" | "operator" | "admin") | null;
                 from_date?: string | null;
                 to_date?: string | null;
@@ -6421,7 +6771,7 @@ export interface operations {
     export_payments_api_v1_admin_payments_export_get: {
         parameters: {
             query?: {
-                state?: ("held" | "released" | "refunded") | null;
+                state?: ("held" | "released" | "refunded" | "refund_pending" | "refund_failed") | null;
                 cancellation?: ("any" | "operator" | "admin") | null;
                 from_date?: string | null;
                 to_date?: string | null;

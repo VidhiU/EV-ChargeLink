@@ -45,14 +45,16 @@ export default async function PaymentHistory({ searchParams }: { searchParams: P
     </form>
     {page && (page.entries.length ? <ul className="stack-list">{page.entries.map((entry) => {
       const label = labels[entry.kind];
+      const refundPending = entry.kind === "refund" && entry.refund_status === "pending";
+      const refundFailed = entry.kind === "refund" && entry.refund_status === "failed";
       return <li className="surface roomy" key={`${entry.kind}-${entry.id}`}>
-        <div className="card-heading"><h2>{entry.station_name}</h2><Status status={label.status} /></div>
+        <div className="card-heading"><h2>{entry.station_name}</h2><Status status={refundPending ? "refund_pending" : refundFailed ? "refund_failed" : label.status} /></div>
         <p className="muted"><time dateTime={entry.occurred_at}>
           {istDay(new Date(entry.occurred_at))} · {istTime(entry.occurred_at)} IST
         </time></p>
-        <p className="price-line"><span>{label.amount}</span><strong>{rupees(entry.amount_paise)}</strong></p>
-        {entry.payment_reference && <div>
-          <p className="muted">{label.reference}</p><p className="booking-code">{entry.payment_reference}</p>
+        <p className="price-line"><span>{refundPending || refundFailed ? "Refund amount" : label.amount}</span><strong>{rupees(entry.amount_paise)}</strong></p>
+        {(entry.gateway_reference || entry.payment_reference) && <div>
+          <p className="muted">{entry.gateway_reference ? "Gateway reference" : label.reference}</p><p className="booking-code">{entry.gateway_reference || entry.payment_reference}</p>
         </div>}
         <Link className="outline-button" href={`/driver/bookings/${entry.booking_id}`}>View booking</Link>
       </li>;

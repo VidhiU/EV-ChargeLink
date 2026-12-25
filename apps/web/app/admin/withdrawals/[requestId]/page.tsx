@@ -45,16 +45,17 @@ export default async function WithdrawalReviewPage({ params, searchParams }: {
         <div className="tinted-panel"><dt>Payout destination at request</dt><dd>{titleCase(row.payout_destination)}</dd></div>
       </dl>
       {row.payout_reference && <p className="booking-code">{row.payout_reference}</p>}
-      {row.decided_at && <p>Processed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST{detail.reviewer_name && ` · ${detail.reviewer_name}`}</p>}
+      {row.payout_status && <p>Gateway status · {titleCase(row.payout_status)}{row.payout_provider && ` · ${titleCase(row.payout_provider)}`}</p>}
+      {row.decided_at && <p>Reviewed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST{detail.reviewer_name && ` · ${detail.reviewer_name}`}</p>}
       {row.reason && <p>{row.reason}</p>}
-      {row.status === "requested" && <WorkflowForm action={adminTool}>
+      {row.status === "requested" && !row.payout_status && <WorkflowForm action={adminTool}>
         <input type="hidden" name="action" value="withdrawal" />
         <input type="hidden" name="id" value={row.id} />
         <label className="field-label">Decision reason
           <textarea className="field" name="reason" maxLength={600} rows={3} required />
         </label>
         <div className="inline-form">
-          <button className="green-button" name="decision" value="paid">Mark demo payout paid</button>
+          <button className="green-button" name="decision" value="paid">Approve test payout</button>
           <button className="outline-button danger-button" name="decision" value="rejected">Reject request</button>
         </div>
       </WorkflowForm>}

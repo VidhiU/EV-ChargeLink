@@ -11,6 +11,7 @@ import { testPayment } from "@/app/booking-actions";
 import { driverTool } from "@/app/operations-actions";
 import { ReportIssueForm } from "../../report-issue-form";
 import { StationMap } from "../../station-map";
+import { RazorpayCheckout, RefreshPaymentStatus } from "../../gateway-checkout";
 
 export default async function BookingDetails({ params }: { params: Promise<{ bookingId: string }> }) {
   const { account, token } = await requireWorkspace("driver");
@@ -24,7 +25,7 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
   }
   const isConfirmed = booking.status === "confirmed";
   const isHeld = booking.status === "pending_payment";
-  const [review, issues] = await Promise.all([
+  const [review, issues, checkout] = await Promise.all([
     booking.status === "completed"
       ? api<{ rating: number; content: string | null; removed_at: string | null } | null>(
         `/api/v1/driver/bookings/${booking.id}/review`, {}, token)
@@ -32,6 +33,8 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
     booking.complaint_status
       ? api<Complaint[]>(`/api/v1/complaints${query({ booking_id: booking.id })}`, {}, token)
       : [],
+    isHeld ? api<Schema["CheckoutView"]>(`/api/v1/driver/bookings/${booking.id}/checkout`, {}, token)
+      .catch((error: unknown) => { if (error instanceof ApiError && error.status === 503) return null; throw error; }) : null,
   ]);
   const complaint = issues[0];
   const location = booking.latitude != null && booking.longitude != null
@@ -95,27 +98,40 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
             <div className="roomy">
               <p className="booking-code">{booking.id}</p>
               <p className="price-line"><span>{booking.paid_at ? "Amount paid" : "Reservation total"}</span><strong>{rupees(booking.amount_paise)}</strong></p>
-              {isHeld ? <WorkflowForm action={testPayment}>
-                <input type="hidden" name="booking_id" value={booking.id} />
-                <input type="hidden" name="request_id" value={randomUUID()} />
-                <p className="muted">This checkout simulates a charge.</p>
-                <button className="green-button" name="result" value="success" type="submit">Confirm test payment</button>
-                <button className="outline-button" name="result" value="decline" type="submit">Simulate decline</button>
-              </WorkflowForm> : <>
+              {isHeld ? checkout?.awaiting_capture ? <div className="stack-list">
+                <p className="tinted-panel" role="status">Payment authorized. Waiting for gateway capture before confirming your booking.</p>
+                <RefreshPaymentStatus />
+              </div> : checkout?.provider === "razorpay_test" ? <RazorpayCheckout bookingId={booking.id} amount={booking.amount_paise} />
+                : checkout?.provider === "local_test" ? <WorkflowForm action={testPayment}>
+                  <input type="hidden" name="booking_id" value={booking.id} />
+                  <input type="hidden" name="request_id" value={randomUUID()} />
+                  <p className="muted">Local signed test gateway · No real money is used.</p>
+                  <button className="green-button" name="result" value="success" type="submit">Confirm test payment</button>
+                  <button className="outline-button" name="result" value="decline" type="submit">Simulate decline</button>
+                  <button className="outline-button" name="result" value="delay" type="submit">Simulate delayed capture</button>
+                </WorkflowForm> : <p className="form-error">The test gateway is currently unavailable.</p> : <>
                 {booking.paid_at ? <p className="muted">Test payment captured · <time dateTime={booking.paid_at}>
                   {istDay(new Date(booking.paid_at))} · {istTime(booking.paid_at)} IST
                 </time></p> : <p className="muted">Payment was not completed.</p>}
-                {booking.payment_reference && <div>
-                  <p>Test payment reference</p><p className="booking-code">{booking.payment_reference}</p>
+                {(booking.gateway_payment_reference || booking.payment_reference) && <div>
+                  <p>{booking.payment_provider === "razorpay_test" ? "Razorpay test payment" : "Test payment reference"}</p>
+                  <p className="booking-code">{booking.gateway_payment_reference || booking.payment_reference}</p>
                 </div>}
                 {booking.refund_paise != null && <section className="tinted-panel">
-                  <p className="price-line"><span>Refund issued</span><strong>{rupees(booking.refund_paise)}</strong></p>
+                  <p className="price-line"><span>{booking.refund_status === "pending" ? "Refund processing" : booking.refund_status === "failed" ? "Refund requires review" : "Refund issued"}</span><strong>{rupees(booking.refund_paise)}</strong></p>
                   {booking.refunded_at && <p><time dateTime={booking.refunded_at}>
                     {istDay(new Date(booking.refunded_at))} · {istTime(booking.refunded_at)} IST
                   </time></p>}
                   {booking.refund_reason && <p>{booking.refund_reason}</p>}
+                  {booking.gateway_refund_reference && <p className="booking-code">{booking.gateway_refund_reference}</p>}
+                  {booking.refund_status === "pending" && <RefreshPaymentStatus />}
                 </section>}
               </>}
+              {booking.extra_refunds?.map((refund) => <section className="tinted-panel" key={refund.payment_reference}>
+                <p className="price-line"><span>Extra payment refund · {titleCase(refund.status)}</span><strong>{rupees(refund.amount_paise)}</strong></p>
+                <p>{refund.reason}</p><p className="booking-code">{refund.refund_reference ?? refund.payment_reference}</p>
+                {["queued", "processing"].includes(refund.status) && <RefreshPaymentStatus />}
+              </section>)}
             </div>
           </section>
         </div>

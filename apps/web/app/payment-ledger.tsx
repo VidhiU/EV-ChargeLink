@@ -6,7 +6,7 @@ import { BookingDateFilters, HistoryFilterActions, searchValue, type HistorySear
 import { Empty, Status } from "./operations-ui";
 
 const pageSize = 25;
-const states = ["held", "released", "refunded"] as const;
+const states = ["held", "released", "refunded", "refund_pending", "refund_failed"] as const;
 const cancellations = ["any", "operator", "admin"] as const;
 
 export function ledgerFilters(search: HistorySearch) {
@@ -73,11 +73,13 @@ export function PaymentLedger({ records, filters, filterError, admin = false }: 
         <th>Booking</th>{admin && <th>Operator</th>}<th>Gross</th><th>Commission at booking</th><th>Operator share at booking</th><th>Escrow</th>
       </tr></thead><tbody>{records.slice(0, pageSize).map((record) => <tr key={record.id}>
         <td><strong>{record.station_name}</strong><br />{istDate(record.confirmed_at)} · {istTime(record.confirmed_at)} IST<br />
-          {admin ? <small>{record.id}</small> : <Link href={`/operator/bookings/${record.id}`}>View booking</Link>}</td>
+          {admin ? <small>{record.id}</small> : <Link href={`/operator/bookings/${record.id}`}>View booking</Link>}
+          {admin && record.payment_reference && <p className="booking-code">{record.payment_reference}</p>}</td>
         {admin && <td><Link href={`/admin/accounts/${record.operator_id}`}>{record.operator_name}</Link></td>}
         <td>{rupees(record.amount_paise)}</td><td>{rupees(record.commission_paise)}</td><td>{rupees(record.operator_share_paise)}</td>
         <td><Status status={record.escrow_status} />
-          {record.refund_amount_paise != null && <p>{rupees(record.refund_amount_paise)} refunded</p>}
+          {record.refund_amount_paise != null && <p>{rupees(record.refund_amount_paise)} {record.escrow_status === "refunded" ? "refunded" : "refund amount"}</p>}
+          {admin && record.refund_reference && <p className="booking-code">{record.refund_reference}</p>}
           {record.refunded_at && <small>{istDate(record.refunded_at)}</small>}
           {record.escrow_status === "released" && record.settled_at && <small>{istDate(record.settled_at)}</small>}
           {record.cancellation_reason && <div><p>{record.cancellation_reason}</p>
