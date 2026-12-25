@@ -67,6 +67,7 @@ export default async function OperatorBookings({ searchParams }: { searchParams:
             <label className="field-label">Payment status
               <select className="field" name="payment_status" defaultValue={paymentStatus ?? ""}>
                 <option value="">All payments</option><option value="test_paid">Test paid</option><option value="refunded">Refunded</option>
+                <option value="refund_pending">Refund processing</option><option value="refund_failed">Refund requires review</option>
               </select>
             </label>
             <label className="field-label">Complaint status

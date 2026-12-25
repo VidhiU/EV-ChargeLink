@@ -7,6 +7,7 @@ from app.bookings import expire_holds
 from app.database import connect
 from app.email_links import run_email_delivery
 from app.operations import booking_reminders, complete_bookings
+from app.payment_worker import capture_local_payment, reconcile_payment_order, reconcile_payout, reconcile_refund
 from app.push import run_push_delivery
 from app.verification import run_verification
 
@@ -20,6 +21,9 @@ if __name__ == "__main__":
         try:
             with connect() as db:
                 expire_holds(db)
+            for job in (capture_local_payment, reconcile_payment_order, reconcile_refund, reconcile_payout):
+                with connect() as db:
+                    job(db)
             with connect() as db:
                 complete_bookings(db)
                 booking_reminders(db)

@@ -130,6 +130,8 @@ class AdminMoneySummary(BaseModel):
     commission_paise: int
     paid_out_paise: int
     refunded_paise: int
+    refund_pending_paise: int = 0
+    refund_failed_paise: int = 0
 
 
 class VerificationActivity(BaseModel):

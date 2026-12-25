@@ -61,7 +61,7 @@ export default async function OperatorBookingDetails({ params }: { params: Promi
             <p className="price-line"><span>Commission at booking</span><strong>{rupees(booking.commission_paise)}</strong></p>
             <p className="price-line"><span>Operator share at booking</span><strong>{rupees(booking.operator_share_paise)}</strong></p>
             {booking.refund_paise != null && <div className="tinted-panel">
-              <p className="price-line"><span>Refund</span><strong>{rupees(booking.refund_paise)}</strong></p>
+              <p className="price-line"><span>{booking.refund_status === "pending" ? "Refund processing" : booking.refund_status === "failed" ? "Refund requires review" : "Refund"}</span><strong>{rupees(booking.refund_paise)}</strong></p>
               {booking.refund_at && <p>{timestamp(booking.refund_at)}</p>}
               {booking.refund_reason && <p>{booking.refund_reason}</p>}
             </div>}

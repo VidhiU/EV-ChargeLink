@@ -12,7 +12,8 @@ export function WithdrawalList({ rows, admin = false }: { rows: Withdrawal[]; ad
     <div>
       <h3>{row.operator_name ? `${row.operator_name} · ` : ""}{rupees(row.amount_paise)}</h3>
       <p className="muted">Requested {istDate(row.created_at)} · {istTime(row.created_at)} IST · {titleCase(row.payout_destination)}</p>
-      {row.decided_at && <p>Processed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST</p>}
+      {row.decided_at && <p>Reviewed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST</p>}
+      {row.payout_status && <p className="muted">Gateway · {titleCase(row.payout_status)}</p>}
       {row.payout_reference && <p className="booking-code">{row.payout_reference}</p>}
       {row.reason && <p>{row.reason}</p>}
       {admin && <Link className="outline-button" href={`/admin/withdrawals/${row.id}`}>

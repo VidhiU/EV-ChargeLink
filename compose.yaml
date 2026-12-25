@@ -10,6 +10,19 @@ x-account-email-environment: &account-email-environment
   SMTP_USERNAME: "${CHARGELINK_SMTP_USERNAME:-}"
   SMTP_PASSWORD: "${CHARGELINK_SMTP_PASSWORD:-}"
 
+x-payment-environment: &payment-environment
+  PAYMENT_PROVIDER: "${CHARGELINK_PAYMENT_PROVIDER:-local_test}"
+  PAYOUT_PROVIDER: "${CHARGELINK_PAYOUT_PROVIDER:-local_test}"
+  LOCAL_PAYMENT_WEBHOOK_SECRET: "${CHARGELINK_LOCAL_PAYMENT_WEBHOOK_SECRET:-}"
+  RAZORPAY_TEST_KEY_ID: "${CHARGELINK_RAZORPAY_TEST_KEY_ID:-}"
+  RAZORPAY_TEST_KEY_SECRET: "${CHARGELINK_RAZORPAY_TEST_KEY_SECRET:-}"
+  RAZORPAY_TEST_WEBHOOK_SECRET: "${CHARGELINK_RAZORPAY_TEST_WEBHOOK_SECRET:-}"
+  RAZORPAYX_TEST_KEY_ID: "${CHARGELINK_RAZORPAYX_TEST_KEY_ID:-}"
+  RAZORPAYX_TEST_KEY_SECRET: "${CHARGELINK_RAZORPAYX_TEST_KEY_SECRET:-}"
+  RAZORPAYX_TEST_WEBHOOK_SECRET: "${CHARGELINK_RAZORPAYX_TEST_WEBHOOK_SECRET:-}"
+  RAZORPAYX_TEST_ACCOUNT_NUMBER: "${CHARGELINK_RAZORPAYX_TEST_ACCOUNT_NUMBER:-}"
+  RAZORPAYX_TEST_FUND_ACCOUNTS: "${CHARGELINK_RAZORPAYX_TEST_FUND_ACCOUNTS:-}"
+
 services:
   mailpit:
     image: axllent/mailpit:v1.35.1
@@ -46,7 +59,7 @@ services:
   api:
     build: ./apps/api
     environment:
-      <<: [*api-environment, *account-email-environment]
+      <<: [*api-environment, *account-email-environment, *payment-environment]
       JWT_SECRET: "${CHARGELINK_JWT_SECRET:-}"
       GEOCODER_URL: "${CHARGELINK_GEOCODER_URL:-}"
       WEB_PUSH_PRIVATE_KEY: "${CHARGELINK_WEB_PUSH_PRIVATE_KEY:-}"
@@ -65,7 +78,7 @@ services:
   worker:
     build: ./apps/api
     environment:
-      <<: [*api-environment, *account-email-environment]
+      <<: [*api-environment, *account-email-environment, *payment-environment]
       WEB_PUSH_PRIVATE_KEY: "${CHARGELINK_WEB_PUSH_PRIVATE_KEY:-}"
       WEB_PUSH_SUBJECT: "${CHARGELINK_WEB_PUSH_SUBJECT:-}"
     command: [python, -m, app.worker]

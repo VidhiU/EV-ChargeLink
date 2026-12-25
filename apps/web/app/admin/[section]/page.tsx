@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
-import { query, rupees, titleCase } from "@/lib/booking-ui";
+import { istDate, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { adminTool } from "@/app/operations-actions";
 import { AppealCards, Empty, OperationsPage, Status } from "@/app/operations-ui";
@@ -94,14 +94,33 @@ export default async function AdminPage({ params, searchParams }: {
   }
   if (section === "payments") {
     const filters = ledgerFilters(await searchParams);
-    const [summary, ledger] = await Promise.all([
+    const [summary, ledger, gateway] = await Promise.all([
       api<Schema["AdminMoneySummary"]>("/api/v1/admin/payments/summary", {}, token),
       loadPaymentLedger("admin", filters, token),
+      api<Schema["GatewayOverview"]>("/api/v1/admin/payments/gateway", {}, token),
     ]);
     return <OperationsPage account={account} active="/admin/payments" title="Payments & escrow">
       <dl className="metrics">{[["Held in escrow", summary.held_paise], ["Commission earned", summary.commission_paise],
-        ["Refunds issued", summary.refunded_paise], ["Paid out to operators", summary.paid_out_paise]].map(([label, amount]) =>
+        ["Refunds issued", summary.refunded_paise], ["Refunds pending", summary.refund_pending_paise ?? 0],
+        ["Refunds requiring review", summary.refund_failed_paise ?? 0], ["Paid out to operators", summary.paid_out_paise]].map(([label, amount]) =>
         <div className="surface roomy" key={label}><dt>{label}</dt><dd>{rupees(Number(amount))}</dd></div>)}</dl>
+      <section className="surface roomy stack-list">
+        <div className="card-heading"><h2>Test gateway reconciliation</h2><span className="badge subtle">Test mode</span></div>
+        <p className="muted">Checkout · {titleCase(gateway.checkout_provider)} · Payouts · {titleCase(gateway.payout_provider)}</p>
+        <dl className="booking-facts">
+          <div><dt>Awaiting captures</dt><dd>{gateway.waiting_captures}</dd></div>
+          <div><dt>Pending refunds</dt><dd>{gateway.pending_refunds}</dd></div>
+          <div><dt>Failed refunds</dt><dd>{gateway.failed_refunds}</dd></div>
+          <div><dt>Pending payouts</dt><dd>{gateway.pending_payouts}</dd></div>
+        </dl>
+        <details className="edit-panel"><summary>Recent gateway events ({gateway.events.length})</summary>
+          {gateway.events.length ? <ul className="activity-list">{gateway.events.map((event, index) => <li key={`${event.received_at}-${index}`}>
+            <div className="card-heading"><strong>{titleCase(event.event_type.replaceAll(".", "_"))}</strong><Status status={event.outcome} /></div>
+            <p className="muted">{titleCase(event.provider)} · {istDate(event.received_at)} {istTime(event.received_at)} IST</p>
+            {event.entity_reference && <p className="booking-code">{event.entity_reference}</p>}
+          </li>)}</ul> : <p className="muted">Gateway events will appear here after the next test checkout.</p>}
+        </details>
+      </section>
       <PaymentLedger {...ledger} filters={filters} admin />
     </OperationsPage>;
   }

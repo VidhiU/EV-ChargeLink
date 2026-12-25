@@ -61,6 +61,9 @@ class PaymentActivityEntry(PaymentActivityPosition):
     station_name: str
     amount_paise: int
     payment_reference: UUID | None
+    gateway_reference: str | None = None
+    payment_provider: str | None = None
+    refund_status: str | None = None
 
 
 class PaymentActivityPage(BaseModel):
@@ -307,18 +310,32 @@ def payment_activity(db: Connection, driver_id: UUID, filters: PaymentHistoryFil
         ), activity AS (
             SELECT p.id, b.id AS booking_id, b.station_name, p.amount_paise, p.id AS payment_reference,
                    CASE WHEN p.status = 'captured' THEN 'payment' ELSE 'declined' END AS kind,
-                   p.created_at AS occurred_at
+                   p.created_at AS occurred_at, g.provider_reference AS gateway_reference, g.provider AS payment_provider,
+                   NULL::text AS refund_status
             FROM owned_bookings b JOIN payment_attempts p ON p.booking_id = b.id
+            LEFT JOIN gateway_payments g ON g.id = p.gateway_payment_id
             UNION ALL
-            SELECT b.id, b.id, b.station_name, r.amount_paise, p.id, 'refund', r.created_at
+            SELECT b.id, b.id, b.station_name, r.amount_paise, p.id, 'refund', r.created_at,
+                   gr.provider_reference, g.provider, r.status
             FROM owned_bookings b JOIN booking_refunds r ON r.booking_id = b.id
             LEFT JOIN payment_attempts p ON p.booking_id = b.id AND p.status = 'captured'
+            LEFT JOIN gateway_payments g ON g.id = p.gateway_payment_id
+            LEFT JOIN gateway_refunds gr ON gr.id = r.gateway_refund_id
             UNION ALL
-            SELECT b.id, b.id, b.station_name, b.amount_paise, NULL, 'payment', b.confirmed_at
+            SELECT b.id, b.id, b.station_name, b.amount_paise, NULL, 'payment', b.confirmed_at, NULL, NULL, NULL
             FROM owned_bookings b
             WHERE b.confirmed_at IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM payment_attempts p WHERE p.booking_id = b.id AND p.status = 'captured'
             )
+            UNION ALL
+            SELECT g.id, b.id, b.station_name, g.amount_paise, NULL, 'payment', coalesce(g.captured_at, g.created_at), g.provider_reference, g.provider, NULL
+            FROM owned_bookings b JOIN gateway_payments g ON g.booking_id = b.id
+            WHERE g.status = 'captured' AND NOT g.accepted
+            UNION ALL
+            SELECT r.id, b.id, b.station_name, r.amount_paise, NULL, 'refund', r.created_at, r.provider_reference, g.provider,
+                   CASE WHEN r.status IN ('queued','processing') THEN 'pending' ELSE r.status END
+            FROM owned_bookings b JOIN gateway_payments g ON g.booking_id = b.id
+            JOIN gateway_refunds r ON r.payment_id = g.id AND r.kind = 'extra_capture'
         )
         SELECT * FROM activity
         WHERE kind = coalesce(%(kind)s, kind)
