@@ -179,7 +179,8 @@ def apply_refund(db: Connection, provider: GatewayProvider, entity: RefundEntity
         notify(db, booking["driver_id"], key, "Your test payment was refunded in full.",
                f"/driver/bookings/{booking['id']}")
     elif state == "failed":
-        notify_admins(db, f"refund:failed:{refund['id']}", "A test gateway refund requires review.", "/admin/payments")
+        notify_admins(db, f"refund:failed:{refund['id']}", "A test gateway refund requires review.",
+                      f"/admin/payments/exceptions/refund/{refund['id']}")
         notify(db, booking["driver_id"], f"refund:failed:{refund['id']}", "Your refund requires further review.",
                f"/driver/bookings/{booking['id']}")
     audit(db, f"gateway_refund_{state}", booking["id"], data={"provider": provider, "reference": entity.id, "amount_paise": entity.amount})

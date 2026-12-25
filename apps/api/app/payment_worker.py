@@ -110,5 +110,6 @@ def reconcile_payout(db: Connection) -> None:
             WHERE id = %s
         """, (attempts, min(600, 30 * 2 ** min(attempts, 5)), row["id"]))
         if attempts == 3:
-            notify_admins(db, f"payout:retry:{row['id']}", "A test payout needs reconciliation.", "/admin/withdrawals")
+            notify_admins(db, f"payout:retry:{row['id']}", "A test payout needs reconciliation.",
+                          f"/admin/payments/exceptions/payout/{row['id']}")
         logger.warning("Test gateway payout reconciliation will retry.")

@@ -21,6 +21,7 @@ from psycopg import sql
 from app.database import connect
 from app.migrate import migrate
 from app.operations import WithdrawalDecision, complete_bookings, decide_withdrawal
+from app.payment_exceptions import recheck_payment_exception
 from app.payment_gateway import GatewayError, RazorpayClient, RazorpayConfig, signature, test_credentials
 from app.payment_worker import capture_local_payment, reconcile_payment_order, reconcile_payout, reconcile_refund
 from app.payments import CheckoutConfirmation, create_checkout, verify_checkout
@@ -97,6 +98,10 @@ class PaymentGatewayTests(unittest.TestCase):
                                                            "password": f"{role}-demo-only"})["token"]
                   for role in ("driver", "operator", "admin")}
         driver, operator, admin = (tokens[role] for role in ("driver", "operator", "admin"))
+        exceptions = "/admin/payments/exceptions"
+        self.call(exceptions, expected=401)
+        self.call(exceptions, operator, expected=403)
+        self.call(exceptions + "?cursor=invalid", admin, expected=422)
         charger = str(demo_id("charger"))
         vehicle = str(demo_id("vehicle"))
         day = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
@@ -204,6 +209,34 @@ class PaymentGatewayTests(unittest.TestCase):
             with connect() as db:
                 reconcile_refund(db)
         self.assertEqual(self.call(f"/driver/bookings/{external}", driver)["refund_status"], "pending")
+        self.webhook("refund.failed", "refund", {**provider_refund, "status": "failed"}, "provider-refund-failed",
+                     gateway="razorpay", secret=b"synthetic-payment-webhook")
+        refund_case = f"{exceptions}/refund/{refund_id}"
+        self.assertEqual(self.call(f"/driver/bookings/{external}", driver)["refund_status"], "failed")
+        self.assertIn(refund_case, {item["link"] for item in self.call("/notifications", admin)})
+        rows = self.call(exceptions + "?kind=refund&q=" + external, admin)["cases"]
+        self.assertEqual([row["id"] for row in rows], [refund_id])
+        self.call(refund_case, driver, expected=403)
+        self.call(refund_case + "/recheck", operator, method="POST", expected=403)
+        detail = self.call(refund_case, admin)
+        self.assertEqual((detail["status"], detail["booking_id"], detail["can_recheck"]), ("failed", external, True))
+        self.assertTrue(any(event["action"] == "refund.failed" for event in detail["activity"]))
+        with patch.object(RazorpayClient, "request", return_value={**provider_refund, "amount": 1}) as request:
+            with connect() as db, self.assertRaises(HTTPException) as rejected:
+                recheck_payment_exception("refund", UUID(refund_id), {"id": demo_id("admin")}, db)
+            self.assertEqual(rejected.exception.status_code, 503)
+            request.assert_called_once_with("GET", f"/payments/{external_payment['id']}/refunds/{provider_refund['id']}")
+        self.assertEqual(self.call(refund_case, admin)["status"], "failed")
+        with patch.object(RazorpayClient, "request", return_value={**provider_refund, "status": "processed"}) as request:
+            with connect() as db:
+                result = recheck_payment_exception("refund", UUID(refund_id), {"id": demo_id("admin")}, db)
+            self.assertEqual(result.provider_status, "processed")
+            request.assert_called_once_with("GET", f"/payments/{external_payment['id']}/refunds/{provider_refund['id']}")
+        resolved = self.call(refund_case, admin)
+        self.assertFalse(resolved["is_open"])
+        self.assertEqual(resolved["status"], "processed")
+        self.assertEqual({event["outcome"] for event in resolved["activity"] if event["source"] == "admin"}, {"check_failed", "processed"})
+        self.assertEqual(self.call(exceptions + "?kind=refund", admin)["cases"], [])
         self.webhook("refund.processed", "refund", {**provider_refund, "status": "processed"}, "provider-refund",
                      gateway="razorpay", secret=b"synthetic-payment-webhook")
         self.assertEqual(self.call(f"/driver/bookings/{external}", driver)["refund_status"], "processed")
@@ -254,12 +287,36 @@ class PaymentGatewayTests(unittest.TestCase):
         queued = self.call(f"/admin/withdrawals/{external_request}", admin)["withdrawal"]
         self.assertEqual((queued["status"], queued["payout_status"]), ("requested", "queued"))
         self.call(f"/admin/withdrawals/{external_request}", admin, {"action": "rejected", "reason": "Duplicate decision"}, expected=409)
+        payout_case = f"{exceptions}/payout/{external_request}"
+        self.assertEqual(self.call(exceptions + "?kind=payout", admin)["cases"], [])
+        with connect() as db:
+            db.execute("UPDATE withdrawals SET payout_attempts = 3 WHERE id = %s", (external_request,))
+        aged_queue = self.call(exceptions + "?kind=payout", admin)["cases"]
+        self.assertEqual([row["id"] for row in aged_queue], [external_request])
+        self.assertFalse(self.call(payout_case, admin)["can_recheck"])
+        self.call(payout_case + "/recheck", admin, method="POST", expected=409)
         provider_payout = {"id": "pout_synthetic_fixture", "amount": amount, "currency": "INR", "status": "processing",
                            "reference_id": external_request, "fund_account_id": "fa_fixture_wallet"}
         with patch.object(RazorpayClient, "payout", return_value=provider_payout):
             with connect() as db:
                 reconcile_payout(db)
         self.assertEqual(self.call(f"/admin/withdrawals/{external_request}", admin)["withdrawal"]["status"], "requested")
+        with connect() as db:
+            db.execute("UPDATE withdrawals SET payout_attempts = 0, decided_at = now() - interval '16 minutes' WHERE id = %s",
+                       (external_request,))
+        payout_detail = self.call(payout_case, admin)
+        self.assertTrue(payout_detail["can_recheck"])
+        self.assertEqual(payout_detail["status"], "processing")
+        self.assertNotIn("fund_account_id", payout_detail)
+        self.assertNotIn("payout_account_number", payout_detail)
+        with patch.object(RazorpayClient, "request", return_value={**provider_payout, "status": "processed"}) as request:
+            with connect() as db:
+                result = recheck_payment_exception("payout", UUID(external_request), {"id": demo_id("admin")}, db)
+            self.assertEqual(result.provider_status, "processed")
+            request.assert_called_once_with("GET", f"/payouts/{provider_payout['id']}")
+        self.assertEqual(self.call(exceptions + "?kind=payout", admin)["cases"], [])
+        self.assertEqual(self.call(payout_case, admin)["status"], "processed")
+        self.call(payout_case + "/recheck", admin, method="POST", expected=409)
         self.webhook("payout.processed", "payout", {**provider_payout, "status": "processed"}, "payout-processed",
                      gateway="razorpayx", secret=b"synthetic-payout-webhook")
         self.assertEqual(self.call(f"/admin/withdrawals/{external_request}", admin)["withdrawal"]["status"], "paid")
