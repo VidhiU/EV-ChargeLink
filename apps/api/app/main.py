@@ -19,6 +19,7 @@ from app.push import router as push_router
 from app.listings import router as listings_router
 from app.operations import platform_money
 from app.operations import router as operations_router
+from app.payment_exceptions import router as payment_exceptions_router
 from app.payments import router as payments_router
 from app.verification import verification_overview
 from app.verification import router as verification_router
@@ -41,6 +42,7 @@ api.include_router(account_recovery_router)
 api.include_router(listings_router)
 api.include_router(bookings_router)
 api.include_router(payments_router)
+api.include_router(payment_exceptions_router)
 api.include_router(operations_router)
 api.include_router(withdrawal_history_router)
 api.include_router(audit_history_router)

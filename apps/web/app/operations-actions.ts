@@ -196,6 +196,24 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
         action: field(form, "decision"), reason: field(form, "reason"),
       }), token);
       revalidatePath("/admin/accounts/[accountId]", "page");
+    } else if (action === "recheck-payment-exception") {
+      const exception = id(form);
+      const kind = field(form, "kind");
+      if (kind !== "refund" && kind !== "payout") throw new ApiError(422, "Choose a payment case.");
+      const path = `/admin/payments/exceptions/${kind}/${exception}` as const;
+      try {
+        const result = await api<{ provider_status: string }>(`/api/v1${path}/recheck`, { method: "POST" }, token);
+        revalidatePath("/admin/payments");
+        revalidatePath("/admin/payments/exceptions");
+        revalidatePath("/admin/withdrawals");
+        revalidatePath("/admin/audit");
+        return { notice: `Provider status checked. Reported status is ${result.provider_status}.` };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 503) return { error: error.message };
+        throw error;
+      } finally {
+        revalidatePath(path);
+      }
     } else if (action === "withdrawal") {
       const withdrawal = id(form);
       await api(`/api/v1/admin/withdrawals/${withdrawal}`, json({

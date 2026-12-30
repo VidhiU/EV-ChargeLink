@@ -142,11 +142,13 @@ class RazorpayClient:
                 return records
         raise GatewayError("The test gateway returned too many records for automatic reconciliation.")
 
+    def fetch_refund(self, payment_id: str, provider_reference: str) -> dict:
+        return self.request("GET", f"/payments/{quote(payment_id, safe='')}/refunds/{quote(provider_reference, safe='')}")
+
     def refund(self, payment_id: str, refund_id: str, amount: int, provider_reference: str | None) -> dict:
-        path = f"/payments/{quote(payment_id, safe='')}/refunds"
         if provider_reference:
-            return self.request("GET", f"{path}/{quote(provider_reference, safe='')}")
-        records = self.collection(path)
+            return self.fetch_refund(payment_id, provider_reference)
+        records = self.collection(f"/payments/{quote(payment_id, safe='')}/refunds")
         matches = [item for item in records if item.get("receipt") == refund_id]
         if len(matches) > 1:
             raise GatewayError("Duplicate refund receipts require reconciliation.")
@@ -161,10 +163,13 @@ class RazorpayClient:
             "amount": amount, "receipt": refund_id, "speed": "normal",
         }, idempotency={"X-Refund-Idempotency": refund_id})
 
+    def fetch_payout(self, provider_reference: str) -> dict:
+        return self.request("GET", f"/payouts/{quote(provider_reference, safe='')}")
+
     def payout(self, request_id: str, amount: int, account: str, fund_account: str,
                provider_reference: str | None) -> dict:
         if provider_reference:
-            return self.request("GET", f"/payouts/{quote(provider_reference, safe='')}")
+            return self.fetch_payout(provider_reference)
         return self.request("POST", "/payouts", data={"account_number": account, "fund_account_id": fund_account,
                             "amount": amount, "currency": "INR", "mode": "IMPS", "purpose": "payout",
                             "queue_if_low_balance": True, "reference_id": request_id, "narration": "ChargeLink payout"},

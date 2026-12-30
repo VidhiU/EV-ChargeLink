@@ -706,6 +706,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payments/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment Exceptions */
+        get: operations["payment_exceptions_api_v1_admin_payments_exceptions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payments/exceptions/{kind}/{case_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment Exception Detail */
+        get: operations["payment_exception_detail_api_v1_admin_payments_exceptions__kind___case_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payments/exceptions/{kind}/{case_id}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recheck Payment Exception */
+        post: operations["recheck_payment_exception_api_v1_admin_payments_exceptions__kind___case_id__recheck_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/bookings/{booking_id}/cancel": {
         parameters: {
             query?: never;
@@ -3306,6 +3357,34 @@ export interface components {
              */
             created_at: string;
         };
+        /** ExceptionActivity */
+        ExceptionActivity: {
+            /** Id */
+            id: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "gateway" | "admin";
+            /** Action */
+            action: string;
+            /** Outcome */
+            outcome: string | null;
+            /** Observed Status */
+            observed_status: string | null;
+            /** Actor Name */
+            actor_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** ExceptionRecheck */
+        ExceptionRecheck: {
+            /** Provider Status */
+            provider_status: string;
+        };
         /** ExtraRefundView */
         ExtraRefundView: {
             /** Payment Reference */
@@ -3837,6 +3916,109 @@ export interface components {
         PaymentActivityPage: {
             /** Entries */
             entries: components["schemas"]["PaymentActivityEntry"][];
+            /** Older Cursor */
+            older_cursor: string | null;
+        };
+        /** PaymentException */
+        PaymentException: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "refund" | "payout";
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "local_test" | "razorpay_test" | "razorpayx_test";
+            /** Provider Reference */
+            provider_reference: string | null;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Status */
+            status: string;
+            /** Failed Attempts */
+            failed_attempts: number;
+            /** Is Open */
+            is_open: boolean;
+            /** Booking Id */
+            booking_id: string | null;
+            /**
+             * Operator Id
+             * Format: uuid
+             */
+            operator_id: string;
+            /** Operator Name */
+            operator_name: string;
+        };
+        /** PaymentExceptionDetail */
+        PaymentExceptionDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "refund" | "payout";
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "local_test" | "razorpay_test" | "razorpayx_test";
+            /** Provider Reference */
+            provider_reference: string | null;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Status */
+            status: string;
+            /** Failed Attempts */
+            failed_attempts: number;
+            /** Is Open */
+            is_open: boolean;
+            /** Booking Id */
+            booking_id: string | null;
+            /**
+             * Operator Id
+             * Format: uuid
+             */
+            operator_id: string;
+            /** Operator Name */
+            operator_name: string;
+            /** Reason */
+            reason: string | null;
+            /** Refund Kind */
+            refund_kind: ("booking" | "extra_capture") | null;
+            /** Payment Reference */
+            payment_reference: string | null;
+            /** Next Check At */
+            next_check_at: string | null;
+            /** Can Recheck */
+            can_recheck: boolean;
+            /** Activity */
+            activity: components["schemas"]["ExceptionActivity"][];
+        };
+        /** PaymentExceptionPage */
+        PaymentExceptionPage: {
+            /** Cases */
+            cases: components["schemas"]["PaymentException"][];
             /** Older Cursor */
             older_cursor: string | null;
         };
@@ -6101,6 +6283,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GatewayOverview"];
+                };
+            };
+        };
+    };
+    payment_exceptions_api_v1_admin_payments_exceptions_get: {
+        parameters: {
+            query?: {
+                kind?: ("refund" | "payout") | null;
+                q?: string;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentExceptionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    payment_exception_detail_api_v1_admin_payments_exceptions__kind___case_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "refund" | "payout";
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentExceptionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recheck_payment_exception_api_v1_admin_payments_exceptions__kind___case_id__recheck_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "refund" | "payout";
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionRecheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

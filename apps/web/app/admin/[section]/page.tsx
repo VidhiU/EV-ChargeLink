@@ -105,7 +105,9 @@ export default async function AdminPage({ params, searchParams }: {
         ["Refunds requiring review", summary.refund_failed_paise ?? 0], ["Paid out to operators", summary.paid_out_paise]].map(([label, amount]) =>
         <div className="surface roomy" key={label}><dt>{label}</dt><dd>{rupees(Number(amount))}</dd></div>)}</dl>
       <section className="surface roomy stack-list">
-        <div className="card-heading"><h2>Test gateway reconciliation</h2><span className="badge subtle">Test mode</span></div>
+        <div className="card-heading"><h2>Test gateway reconciliation</h2>
+          <Link className="outline-button" href="/admin/payments/exceptions">Payment exceptions</Link>
+        </div>
         <p className="muted">Checkout · {titleCase(gateway.checkout_provider)} · Payouts · {titleCase(gateway.payout_provider)}</p>
         <dl className="booking-facts">
           <div><dt>Awaiting captures</dt><dd>{gateway.waiting_captures}</dd></div>
@@ -126,6 +128,7 @@ export default async function AdminPage({ params, searchParams }: {
   }
   if (section === "withdrawals") {
     return <OperationsPage account={account} active="/admin/withdrawals" title="Withdrawal requests">
+      <Link className="outline-button" href="/admin/payments/exceptions?kind=payout">Payout exceptions</Link>
       <WithdrawalHistory role="admin" search={await searchParams} token={token} />
     </OperationsPage>;
   }
