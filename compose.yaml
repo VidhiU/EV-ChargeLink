@@ -62,6 +62,7 @@ services:
       <<: [*api-environment, *account-email-environment, *payment-environment]
       JWT_SECRET: "${CHARGELINK_JWT_SECRET:-}"
       GEOCODER_URL: "${CHARGELINK_GEOCODER_URL:-}"
+      NVIDIA_API_KEY: "${CHARGELINK_NVIDIA_API_KEY:-}"
       WEB_PUSH_PRIVATE_KEY: "${CHARGELINK_WEB_PUSH_PRIVATE_KEY:-}"
       WEB_PUSH_SUBJECT: "${CHARGELINK_WEB_PUSH_SUBJECT:-}"
     ports:

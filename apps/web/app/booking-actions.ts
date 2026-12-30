@@ -316,6 +316,26 @@ export async function decideReview(_: FormState, form: FormData): Promise<FormSt
   redirect("/admin/reviews");
 }
 
+export async function checkReviewDocument(_: FormState, form: FormData): Promise<FormState> {
+  const { token } = await requireWorkspace("admin");
+  const target = value(form, "target");
+  const [source, document_id] = value(form, "document").split(":");
+  if ((target !== "station" && target !== "charger") || (source !== "profile" && source !== "listing") || !document_id) {
+    return { error: "Choose a document from this submission." };
+  }
+  try {
+    const result = await api<Schema["DocumentReview"]>(`/api/v1/admin/reviews/${target}/${encodeURIComponent(value(form, "revision_id"))}/document-ai`, json({
+      source, document_id, synthetic_confirmed: form.get("synthetic_confirmed") === "on",
+    }), token);
+    revalidatePath("/admin/reviews");
+    if (result.status === "failed") return { error: "NVIDIA could not complete this check. See the result below." };
+    return { notice: result.status === "running" ? "A review is already running. Refresh to see its status." : "AI check complete." };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) return { error: error.message };
+    return errorState(error);
+  }
+}
+
 export async function saveDriverProfile(_: FormState, form: FormData): Promise<FormState> {
   const { token } = await requireWorkspace("driver");
   let hasVehicles: boolean;

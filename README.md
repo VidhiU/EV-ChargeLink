@@ -67,6 +67,14 @@ To keep local sessions valid across API restarts, create an ignored `.env` file 
 3. Sign in as the driver. Find the approved station on the map or search for its public area. Pick your vehicle, charger, date, and one-hour slot. If today’s operating hours have passed, pick tomorrow.
 4. Continue to checkout and confirm a test payment. The reservation appears under **My Bookings** and the operator’s **Bookings & Slots**. The seeded Pune station is available for trying checkout directly.
 
+### Try NVIDIA document review
+
+Get a developer API key for the hosted Nemotron 3 Nano Omni model and set `CHARGELINK_NVIDIA_API_KEY` in your local `.env`. Recreate the API with `docker compose up -d api`. [NVIDIA model and API key](https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning)
+
+Upload a synthetic JPEG, PNG or WebP as an operator profile document or categorized listing proof, then submit a station or charger. As admin, open **Review Queue**, select the submission and choose the sample under **AI document review**. Confirm the sample is synthetic and click **Run AI check**. Tesseract reads the image locally and NVIDIA receives the extracted text. The panel shows the detected type, text readability and apparent expiry. Photos and samples with little readable text need manual inspection. [Tesseract documentation](https://tesseract-ocr.github.io/tessdoc/)
+
+This integration runs on demand in development. Use fabricated images with dummy data. PDFs and text fixtures remain available through regular manual review, and the test verifier continues to handle its text fixtures. The admin makes the final listing decision.
+
 ### Test payment gateway
 
 The default local test gateway supports confirmed, declined and delayed payments. Select **Simulate delayed capture** to watch an authorized payment become captured through the worker. Open **Payments & Escrow** as an admin to see reconciliation activity. Test refunds follow the operator cancellation and complaint workflows. Operators can request a withdrawal from their redeemable wallet; admin approval processes a local test payout.

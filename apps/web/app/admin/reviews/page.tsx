@@ -9,6 +9,7 @@ import { EvidenceDocuments, TechnicalChecks } from "@/app/evidence-ui";
 import { GalleryPreviews } from "@/app/gallery-photos";
 import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { Empty } from "@/app/operations-ui";
+import { DocumentAIReview } from "./document-ai-review";
 
 const path = "/admin/reviews";
 
@@ -84,6 +85,7 @@ async function PendingSubmissions({ token, selected, q }: { token: string; selec
         <h3>Uploaded Verification Documents</h3>
         <EvidenceDocuments documents={item.documents ?? []} operatorDocuments={item.operator_documents ?? []}
           required={item.required_documents ?? []} checks={item.checks ?? []} />
+        <DocumentAIReview item={item} token={token} />
         <WorkflowForm key={item.id} action={decideReview}>
           <input type="hidden" name="revision_id" value={item.id} />
           <input type="hidden" name="target" value={item.target} />

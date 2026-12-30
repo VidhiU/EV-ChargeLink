@@ -10,6 +10,7 @@ from app.auth import Admin, CurrentAccount, Driver, Operator, router as auth_rou
 from app.bookings import router as bookings_router
 from app.charger_revision_drafts import router as charger_revision_drafts_router
 from app.database import Db
+from app.document_ai import router as document_ai_router
 from app.engagement import router as engagement_router
 from app.evidence import router as evidence_router
 from app.drafts import router as drafts_router
@@ -40,6 +41,7 @@ api = APIRouter(prefix="/api/v1")
 api.include_router(auth_router)
 api.include_router(account_recovery_router)
 api.include_router(listings_router)
+api.include_router(document_ai_router)
 api.include_router(bookings_router)
 api.include_router(payments_router)
 api.include_router(payment_exceptions_router)
