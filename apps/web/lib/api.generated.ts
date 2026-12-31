@@ -2932,6 +2932,10 @@ export interface components {
              * @enum {string}
              */
             method: "vision" | "ocr_only" | "ocr_and_text_model";
+            /** Pdf Pages */
+            pdf_pages?: number | null;
+            /** Pdf Pages With Text */
+            pdf_pages_with_text?: number | null;
         };
         /** DocumentPolicy */
         DocumentPolicy: {
@@ -2965,7 +2969,7 @@ export interface components {
             status: "running" | "completed" | "failed";
             observation: components["schemas"]["DocumentObservation"] | null;
             /** Failure */
-            failure: ("ocr_error" | "timeout" | "rate_limit" | "provider_error" | "invalid_result") | null;
+            failure: ("pdf_error" | "ocr_error" | "timeout" | "rate_limit" | "provider_error" | "invalid_result") | null;
             /**
              * Started At
              * Format: date-time

@@ -38,6 +38,18 @@ def sample(label):
     return {"filename": f"{label}.jpg", "base64": b64encode(output.getvalue()).decode()}
 
 
+def pdf_sample(*pages):
+    images = []
+    for text in pages:
+        image = Image.new("RGB", (750, 520), "white")
+        if text:
+            ImageDraw.Draw(image).text((35, 45), text, fill="black", font_size=34)
+        images.append(image)
+    output = BytesIO()
+    images[0].save(output, "PDF", save_all=True, append_images=images[1:])
+    return {"filename": "synthetic-scan.pdf", "base64": b64encode(output.getvalue()).decode()}
+
+
 class DocumentAITests(unittest.TestCase):
     def call(self, path, token=None, payload=None, expected=200):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
@@ -188,6 +200,50 @@ class DocumentAITests(unittest.TestCase):
             self.assertTrue(all(row["data"]["model"] == MODEL for row in finished))
             self.assertNotIn("unrequested_text", json.dumps(audit))
             self.assertNotIn("SYNTHETIC DEMO SAMPLE", json.dumps(audit))
+            self.check_pdf_workflow(operator, admin)
+
+    def check_pdf_workflow(self, operator, admin):
+        registration = self.call("/operator/documents/business_registration", operator, pdf_sample(
+            "SYNTHETIC SAMPLE\nBusiness Registration Certificate", "", "Expiry date: 2099-12-31"), expected=201)
+        long_pdf = self.call("/operator/documents/signatory_id", operator, pdf_sample(*["SYNTHETIC PAGE"] * 6), expected=201)
+        malformed = {"document_type": "setup_photo", "filename": "broken.pdf", "base64": b64encode(b"%PDF-1.7\nbroken").decode()}
+        station = {"name": "PDF document review fixture", "station_type": "authorized", "address": "Synthetic address",
+                   "public_area": "Synthetic area", "latitude": 18.73, "longitude": 74.09, "documents": [malformed]}
+        charger = {"charger_type": "DC", "connector_type": "CCS2", "power_kw": 30, "price_per_hour_paise": 45000,
+                   "schedule": [{"weekday": 0, "opens_at": "08:00", "closes_at": "20:00"}]}
+        self.call("/operator/stations", operator, {"station": station, "chargers": [charger]}, expected=201)
+        for _ in range(2):
+            with connect() as db:
+                run_verification(db)
+        review = next(item for item in self.call("/admin/reviews", admin) if item["name"] == station["name"])
+        path = f"/admin/reviews/station/{review['id']}/document-ai"
+        check = {"source": "profile", "synthetic_confirmed": True}
+        with patch("app.nvidia_document_review.requests.post") as post:
+            invalid = self.call(path, admin, {**check, "source": "listing", "document_id": review["documents"][0]["id"]}, expected=422)
+            self.assertIn("readable PDF", invalid["detail"])
+            over_limit = self.call(path, admin, {**check, "document_id": long_pdf["id"]}, expected=422)
+            self.assertIn("1 to 5 pages", over_limit["detail"])
+            post.assert_not_called()
+
+            observation_json = json.dumps({"detected_type": "business_registration", "expiry_date": "2099-12-31"})
+            post.return_value = Mock(status_code=200, json=lambda: {"choices": [{"finish_reason": "stop",
+                                      "message": {"content": observation_json}}]})
+            result = self.call(path, admin, {**check, "document_id": registration["id"]})
+            observation = result["observation"]
+            self.assertEqual((result["status"], observation["pdf_pages"], observation["pdf_pages_with_text"]), ("completed", 3, 2))
+            self.assertEqual((observation["detected_type"], observation["expiry"]), ("business_registration", "appears_current"))
+            self.assertEqual(observation["readability"], "partial")
+            post.assert_called_once()
+            messages = post.call_args.kwargs["json"]["messages"]
+            pages = json.loads(messages[1]["content"])["pages"]
+            self.assertEqual([page["page"] for page in pages], [1, 3])
+            self.assertIn("Business Registration", pages[0]["ocr_text"])
+            self.assertIn("2099-12-31", pages[1]["ocr_text"])
+            self.assertEqual(self.call(path, admin)["reviews"][0]["observation"], observation)
+            events = self.call(f"/admin/audit/history?target_id={review['id']}", admin)["entries"]
+            completed = next(entry for entry in events if entry["action"] == "nvidia_document_review_finished")
+            self.assertEqual(completed["data"]["observation"]["pdf_pages_with_text"], 2)
+            self.assertNotIn("2099-12-31", json.dumps(completed))
 
 
 if __name__ == "__main__":

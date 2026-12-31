@@ -3,7 +3,6 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
-from PIL import Image
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, StrictBool, computed_field
 
@@ -104,9 +103,11 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
     if document["document_type"] == "legacy_sample":
         raise HTTPException(422, "Choose a categorized evidence file.")
     try:
-        image = nvidia.prepare_image(document["content"])
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise HTTPException(422, "Choose a clear, still JPEG, PNG or WebP sample up to 20 megapixels.") from exc
+        content, pdf_pages = nvidia.prepare_document(document["content"])
+    except nvidia.InvalidDocumentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except nvidia.DocumentReviewError as exc:
+        raise HTTPException(503, "The PDF could not be checked. Try again or open the original for manual review.") from exc
 
     identity = (verification["id"], payload.source, payload.document_id)
     attempt = uuid4()
@@ -129,13 +130,15 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
     context = {"source": payload.source, "document_id": str(payload.document_id), "document_type": document["document_type"],
                "attempt_id": str(attempt), "model": nvidia.MODEL, "ocr_engine": nvidia.OCR_ENGINE,
                "prompt_version": nvidia.PROMPT_VERSION}
+    if pdf_pages is not None:
+        context.update(pdf_pages=pdf_pages, pdf_renderer="poppler")
     audit(db, "nvidia_document_review_requested", revision_id, admin["id"], "Synthetic document review requested.", context)
     db.commit()
 
     observation, failure = None, None
     model = nvidia.MODEL
     try:
-        result = nvidia.review_image(image, key)
+        result = nvidia.review_document(content, pdf_pages, key)
         observation = result.model_dump(mode="json")
         if result.method == "ocr_only":
             model = nvidia.OCR_ENGINE
@@ -143,6 +146,8 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
         failure = exc.code
         if failure == "ocr_error":
             model = nvidia.OCR_ENGINE
+        elif failure == "pdf_error":
+            model = "poppler"
     status = "failed" if failure else "completed"
     saved = db.execute("""
         UPDATE nvidia_document_reviews SET status = %s, observation = %s, failure = %s, model = %s, completed_at = now()

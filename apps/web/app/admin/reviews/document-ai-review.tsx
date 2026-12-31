@@ -7,6 +7,7 @@ import { Status } from "@/app/operations-ui";
 import { WorkflowForm } from "@/app/workflow-form";
 
 const failures = {
+  pdf_error: "The app could not render this PDF. Try again or open the original for manual review.",
   ocr_error: "The app could not read this sample image. Try again or review it manually.",
   timeout: "NVIDIA timed out. Try again or review the file manually.",
   rate_limit: "NVIDIA reached the rate limit. Try again later.",
@@ -38,14 +39,15 @@ export async function DocumentAIReview({ item, token }: { item: Schema["ReviewIt
     {page.availability === "ready" && candidates.length > 0 && <WorkflowForm key={item.id} action={checkReviewDocument}>
       <input type="hidden" name="target" value={item.target} />
       <input type="hidden" name="revision_id" value={item.id} />
-      <label className="field-label">Sample image
+      <label className="field-label">Sample document
         <select className="field" name="document" required defaultValue="">
-          <option value="" disabled>Choose a JPEG, PNG or WebP sample</option>
+          <option value="" disabled>Choose a PDF, JPEG, PNG or WebP sample</option>
           {candidates.map((file) => <option key={`${file.source}:${file.id}`} value={`${file.source}:${file.id}`}>
             {documentLabel(file.document_type)} · {file.filename}
           </option>)}
         </select>
       </label>
+      <p className="muted">PDFs can have up to five pages and must open without a password.</p>
       <label className="inline-form">
         <input type="checkbox" name="synthetic_confirmed" required />
         I confirm this is a synthetic sample and its extracted text can be sent to NVIDIA for review.
@@ -56,13 +58,14 @@ export async function DocumentAIReview({ item, token }: { item: Schema["ReviewIt
       const file = files.find((file) => file.id === result.document_id && file.source === result.source);
       const observation = result.observation;
       return <li className="surface roomy stack-list" key={`${result.source}:${result.document_id}`}>
-        <div className="card-heading"><strong>{file ? documentLabel(file.document_type) : "Sample image"}</strong>
+        <div className="card-heading"><strong>{file ? documentLabel(file.document_type) : "Sample document"}</strong>
           <Status status={result.status === "running" && result.retryable ? "interrupted" : result.status} />
         </div>
         {observation && <dl className="review-facts">
           <div><dt>Detected document type</dt><dd>{observation.detected_type === "unclear" ? "Unclear" : documentLabel(observation.detected_type)}</dd>
             {file && observation.detected_type !== "unclear" && observation.detected_type !== file.document_type && <dd>Compare with the uploaded category</dd>}</div>
           <div><dt>{observation.method === "vision" ? "Readability" : "Text readability"}</dt><dd>{readability[observation.readability]}</dd></div>
+          {observation.pdf_pages != null && <div><dt>PDF pages with readable text</dt><dd>{observation.pdf_pages_with_text} of {observation.pdf_pages}</dd></div>}
           <div><dt>Visual review</dt><dd>{observation.method === "vision" ? visual[observation.visual_review] : "Manual inspection required"}</dd></div>
           <div><dt>Expiry</dt><dd>{expiry[observation.expiry]}</dd></div>
         </dl>}

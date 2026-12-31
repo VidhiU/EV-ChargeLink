@@ -71,9 +71,9 @@ To keep local sessions valid across API restarts, create an ignored `.env` file 
 
 Get a developer API key for the hosted Nemotron 3 Nano Omni model and set `CHARGELINK_NVIDIA_API_KEY` in your local `.env`. Recreate the API with `docker compose up -d api`. [NVIDIA model and API key](https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning)
 
-Upload a synthetic JPEG, PNG or WebP as an operator profile document or categorized listing proof, then submit a station or charger. As admin, open **Review Queue**, select the submission and choose the sample under **AI document review**. Confirm the sample is synthetic and click **Run AI check**. Tesseract reads the image locally and NVIDIA receives the extracted text. The panel shows the detected type, text readability and apparent expiry. Photos and samples with little readable text need manual inspection. [Tesseract documentation](https://tesseract-ocr.github.io/tessdoc/)
+Upload a synthetic PDF (one to five pages, without password protection), JPEG, PNG or WebP as an operator profile document or categorized listing proof, then submit a station or charger. As admin, open **Review Queue**, select the submission and choose the sample under **AI document review**. Confirm the sample is synthetic and click **Run AI check**. The app renders PDF pages and reads their visible text locally. NVIDIA receives the extracted text. The panel shows the detected type, text readability, apparent expiry and how many PDF pages yielded readable text. Photos and samples with little readable text need manual inspection. [Tesseract documentation](https://tesseract-ocr.github.io/tessdoc/)
 
-This integration runs on demand in development. Use fabricated images with dummy data. PDFs and text fixtures remain available through regular manual review, and the test verifier continues to handle its text fixtures. The admin makes the final listing decision.
+This integration runs on demand in development. Use fabricated samples with dummy data. The fixture verifier continues to handle its text samples. The admin makes the final listing decision.
 
 ### Test payment gateway
 
