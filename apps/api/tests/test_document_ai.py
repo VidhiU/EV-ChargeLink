@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw
 from psycopg import sql
 
 from app.database import connect
+from app.document_identifiers import ExtractedIdentifier, check_identifiers, compare_identity_evidence, fingerprint_identifiers
 from app.main import app
 from app.migrate import migrate
 from app.nvidia_document_review import ENDPOINT, MODEL
@@ -51,11 +52,12 @@ def pdf_sample(*pages):
 
 
 class DocumentAITests(unittest.TestCase):
-    def call(self, path, token=None, payload=None, expected=200):
+    def call(self, path, token=None, payload=None, expected=200, *, method=None):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         if payload is not None:
             headers["Content-Type"] = "application/json"
-        request = Request(self.url + path, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+        request = Request(self.url + path, headers=headers, data=json.dumps(payload).encode() if payload is not None else None,
+                          method=method)
         try:
             response = urlopen(request, timeout=10)
         except HTTPError as exc:
@@ -96,6 +98,38 @@ class DocumentAITests(unittest.TestCase):
             finally:
                 manager.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
 
+    def test_identifier_formats_from_synthetic_labels(self):
+        registrations = {"cin": "U12345MH2099PTC000001", "gstin": "27ZZZCF1234Z1Z1", "udyam": "UDYAM-MH-99-0000001"}
+        candidates = [ExtractedIdentifier(kind=kind, subject="business", value=value) for kind, value in registrations.items()]
+        checks, _ = check_identifiers("business_registration", True, candidates, ["\n".join(registrations.values())])
+        self.assertEqual({check.kind: check.outcome for check in checks}, dict.fromkeys(registrations, "format_ok"))
+        for value, page, outcome in (
+            ("XXXX XXXX 9876", "Aadhaar: XXXX XXXX 9876", "masked"),
+            ("1234 5678 901", "Aadhaar: 1234 5678 901", "invalid_format"),
+            ("1234 5678 9012", "Aadhaar: 1234 5678 9012", "invalid_format"),
+            ("1234 5678 9012", "Aadhaar: Field unreadable", "uncertain"),
+            (None, "Aadhaar:", "missing"),
+        ):
+            with self.subTest(outcome=outcome):
+                candidate = ExtractedIdentifier(kind="aadhaar", subject="holder", value=value)
+                checks, usable = check_identifiers("identity_proof", True, [candidate], [page])
+                self.assertEqual([(check.kind, check.outcome) for check in checks], [("aadhaar", outcome)])
+                self.assertEqual(usable, {})
+        checks, _ = check_identifiers("identity_proof", True, [], ["Identity card"])
+        self.assertEqual(checks[0].outcome, "missing")
+        checks, _ = check_identifiers("identity_proof", False, [], [])
+        self.assertEqual(checks[0].outcome, "uncertain")
+
+        invalid_pan = ExtractedIdentifier(kind="pan", subject="holder", value="ZZZXI1234Z")
+        checks, _ = check_identifiers("identity_proof", True, [invalid_pan], ["PAN: ZZZXI1234Z"])
+        self.assertEqual(checks[0].outcome, "invalid_format")
+        checks, usable = check_identifiers("property_permission", True, [invalid_pan], ["Owner PAN: ZZZXI1234Z"])
+        self.assertEqual((checks, usable), ([], {}))
+
+        shared = fingerprint_identifiers(b"synthetic-comparison-scope", {"pan": "ZZZPI1234Z"})
+        comparison = compare_identity_evidence(shared["values"], shared["values"])
+        self.assertEqual([(check.kind, check.outcome) for check in comparison], [("pan", "match")])
+
     def check_review_workflow(self):
         tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",
                                                            "password": f"{role}-demo-only"})["token"]
@@ -123,7 +157,9 @@ class DocumentAITests(unittest.TestCase):
         review = next(item for item in queue if item["name"] == setup["station"]["name"])
         path = f"/admin/reviews/station/{review['id']}/document-ai"
         check = {"source": "profile", "document_id": original["id"], "synthetic_confirmed": True}
-        self.assertEqual(self.call(path, admin), {"availability": "disabled", "reviews": []})
+        disabled = self.call(path, admin)
+        self.assertEqual((disabled["availability"], disabled["reviews"]), ("disabled", []))
+        self.assertEqual(disabled["submitted_details"]["station_address"], setup["station"]["address"])
         self.call(path, admin, check, expected=503)
         self.call(path, expected=401)
         for role in ("driver", "operator"):
@@ -201,6 +237,8 @@ class DocumentAITests(unittest.TestCase):
             self.assertNotIn("unrequested_text", json.dumps(audit))
             self.assertNotIn("SYNTHETIC DEMO SAMPLE", json.dumps(audit))
             self.check_pdf_workflow(operator, admin)
+            self.check_submitted_details_workflow(admin)
+            self.check_cross_document_identifiers(admin)
 
     def check_pdf_workflow(self, operator, admin):
         registration = self.call("/operator/documents/business_registration", operator, pdf_sample(
@@ -244,6 +282,114 @@ class DocumentAITests(unittest.TestCase):
             completed = next(entry for entry in events if entry["action"] == "nvidia_document_review_finished")
             self.assertEqual(completed["data"]["observation"]["pdf_pages_with_text"], 2)
             self.assertNotIn("2099-12-31", json.dumps(completed))
+
+    def check_submitted_details_workflow(self, admin):
+        original_profile = {"display_name": "Fable Operator", "company": "Example Garden Host",
+                            "payout_destination": "demo_wallet"}
+        operator = self.call("/auth/operator/signup", payload={**original_profile, "operator_type": "private",
+            "email": "comparison-host@chargelink.test", "password": "comparison-demo-only", "phone": "+919000001731"},
+            expected=201)["token"]
+        site = "28 Sample Road, Pune 411001"
+        conflicting_site = "82 Sample Road, Pune 411001"
+        documents = {
+            "property_permission": pdf_sample("SYNTHETIC PERMISSION\nGrantee: Fable Operator",
+                                              "Property: 28 Sample Rd, Pune 411001"),
+            "utility_bill": sample("Utility Bill\nService: 82 Sample Road, Pune 411001"),
+            "identity_proof": sample("Identity proof\nHolder: Fictional Reviewer"),
+        }
+        ids = {kind: self.call(f"/operator/documents/{kind}", operator, proof, expected=201)["id"]
+               for kind, proof in documents.items()}
+        station = {"name": "Synthetic comparison site", "station_type": "private", "address": site,
+                   "public_area": "Synthetic area", "latitude": 18.68, "longitude": 74.08}
+        charger = {"charger_type": "AC", "connector_type": "Type 2", "power_kw": 11, "price_per_hour_paise": 22000,
+                   "schedule": [{"weekday": 1, "opens_at": "08:00", "closes_at": "20:00"}]}
+        self.call("/operator/stations", operator, {"station": station, "chargers": [charger]}, expected=201)
+        self.call("/operator/profile", operator, {**original_profile, "display_name": "Updated Contact", "company": "Updated Host"},
+                  expected=204, method="PATCH")
+        for _ in range(2):
+            with connect() as db:
+                run_verification(db)
+        queue = self.call("/admin/reviews", admin)
+        review = next(item for item in queue if item["name"] == station["name"])
+        path = f"/admin/reviews/station/{review['id']}/document-ai"
+        snapshot = self.call(path, admin)["submitted_details"]
+        self.assertEqual(snapshot, {"business_name": "Example Garden Host", "contact_name": "Fable Operator", "station_address": site})
+        charger_review = next(item for item in queue if item["target"] == "charger" and item["name"].startswith(station["name"]))
+        self.assertEqual(self.call(f"/admin/reviews/charger/{charger_review['id']}/document-ai", admin)["submitted_details"], snapshot)
+
+        with patch("app.nvidia_document_review.requests.post") as post:
+            def review_document(kind, **fields):
+                response_json = json.dumps({"detected_type": kind, "expiry_date": None, **fields})
+                post.return_value = Mock(status_code=200, json=lambda: {"choices": [{"finish_reason": "stop",
+                                          "message": {"content": response_json}}]})
+                return self.call(path, admin, {"source": "profile", "document_id": ids[kind], "synthetic_confirmed": True})
+
+            permission = review_document("property_permission", document_name="Fable Operator", site_address="28 Sample Rd, Pune 411001")
+            self.assertEqual(permission["observation"]["field_checks"], [
+                {"field": "contact_name", "outcome": "match"}, {"field": "station_address", "outcome": "match"}])
+            messages = json.dumps(post.call_args.kwargs["json"]["messages"])
+            self.assertNotIn("Example Garden Host", messages)
+            self.assertNotIn(site, messages)
+
+            bill = review_document("utility_bill", site_address=conflicting_site, document_name="Fable Operator")
+            self.assertEqual(bill["observation"]["field_checks"], [{"field": "station_address", "outcome": "possible_mismatch"}])
+            identity = review_document("identity_proof", document_name="Fable Operator")
+            self.assertEqual(identity["observation"]["field_checks"], [{"field": "contact_name", "outcome": "uncertain"}])
+
+            with connect() as db:
+                db.execute("""
+                    UPDATE nvidia_document_reviews SET prompt_version = 'document-review-ocr-v3', observation = observation - 'field_checks'
+                    WHERE document_id = %s
+                """, (ids["identity_proof"],))
+                db.commit()
+            previous = next(item for item in self.call(path, admin)["reviews"] if item["document_id"] == ids["identity_proof"])
+            self.assertTrue(previous["retryable"])
+            self.assertEqual(previous["observation"]["field_checks"], [])
+            rerun = review_document("identity_proof", document_name="Fictional Reviewer")
+            self.assertFalse(rerun["retryable"])
+            self.assertEqual(rerun["observation"]["field_checks"], [{"field": "contact_name", "outcome": "possible_mismatch"}])
+
+        events = json.dumps(self.call(f"/admin/audit/history?target_id={review['id']}", admin)["entries"])
+        self.assertIn("possible_mismatch", events)
+        self.assertNotIn(conflicting_site, events)
+        self.assertNotIn("Fictional Reviewer", events)
+        self.assertTrue(any(item["id"] == review["id"] for item in self.call("/admin/reviews", admin)))
+
+    def check_cross_document_identifiers(self, admin):
+        operator = self.call("/auth/operator/signup", payload={"display_name": "Example Idholder", "company": "Synthetic ID Host",
+            "payout_destination": "demo_wallet", "operator_type": "private", "phone": "+919000001732",
+            "email": "identifier-host@chargelink.test", "password": "identifier-demo-only"}, expected=201)["token"]
+        identifiers = {"identity_proof": "ZZZPI1234Z", "property_permission": "YYYPY9876Y"}
+        files = {kind: self.call(f"/operator/documents/{kind}", operator, pdf_sample(
+                f"SYNTHETIC SAMPLE\nExample Idholder\nPAN: {value}"), expected=201)["id"]
+                 for kind, value in identifiers.items()}
+        station = {"name": "Synthetic identifier site", "station_type": "private", "address": "70 Sample Road, Pune 411001",
+                   "public_area": "Synthetic area", "latitude": 18.65, "longitude": 74.06}
+        charger = {"charger_type": "AC", "connector_type": "Type 2", "power_kw": 11, "price_per_hour_paise": 22000,
+                   "schedule": [{"weekday": 1, "opens_at": "08:00", "closes_at": "20:00"}]}
+        self.call("/operator/stations", operator, {"station": station, "chargers": [charger]}, expected=201)
+        for _ in range(2):
+            with connect() as db:
+                run_verification(db)
+        queue = self.call("/admin/reviews", admin)
+        item = next(row for row in queue if row["name"] == station["name"])
+        path = f"/admin/reviews/station/{item['id']}/document-ai"
+        with patch("app.nvidia_document_review.requests.post") as post:
+            for kind, value in identifiers.items():
+                subject = "holder" if kind == "identity_proof" else "grantee"
+                response_json = json.dumps({"detected_type": kind, "expiry_date": None, "document_name": "Example Idholder",
+                                            "identifiers": [{"kind": "pan", "subject": subject, "value": value}]})
+                post.return_value = Mock(status_code=200, json=lambda: {"choices": [{"finish_reason": "stop",
+                                          "message": {"content": response_json}}]})
+                result = self.call(path, admin, {"source": "profile", "document_id": files[kind], "synthetic_confirmed": True})
+                self.assertEqual(result["observation"]["identifier_checks"], [{"kind": "pan", "outcome": "format_ok"}])
+        page_result = self.call(path, admin)
+        self.assertEqual(page_result["identifier_comparisons"], [{"kind": "pan", "outcome": "possible_mismatch"}])
+        self.assertNotIn("identifier_fingerprints", json.dumps(page_result))
+        audit = self.call(f"/admin/audit/history?target_id={item['id']}", admin)
+        for value in identifiers.values():
+            self.assertNotIn(value, json.dumps(page_result))
+            self.assertNotIn(value, json.dumps(audit))
 
 
 if __name__ == "__main__":

@@ -4,11 +4,13 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, StrictBool, computed_field
+from pydantic import BaseModel, Field, StrictBool, computed_field
 
 from app import nvidia_document_review as nvidia
 from app.auth import Admin
 from app.database import Connection, Db, Row
+from app.document_comparison import SubmittedDetails
+from app.document_identifiers import IdentifierComparison, compare_identity_evidence, fingerprint_identifiers, identifier_key_tag, scoped_identifier_key
 from app.events import audit
 from app.evidence import Target
 from app.listings import REVIEW_STATES
@@ -29,6 +31,8 @@ class DocumentReview(BaseModel):
     source: Source
     document_id: UUID
     model: str
+    prompt_version: str = Field(exclude=True)
+    stale_identifier_key: bool = Field(default=False, exclude=True)
     status: Literal["running", "completed", "failed"]
     observation: nvidia.DocumentObservation | None
     failure: nvidia.Failure | None
@@ -38,17 +42,23 @@ class DocumentReview(BaseModel):
     @computed_field
     @property
     def retryable(self) -> bool:
-        return self.status == "failed" or (self.status == "running" and datetime.now(UTC) - self.started_at >= ATTEMPT_LEASE)
+        return (self.status == "failed"
+                or (self.status == "running" and datetime.now(UTC) - self.started_at >= ATTEMPT_LEASE)
+                or (self.status == "completed" and (self.prompt_version != nvidia.PROMPT_VERSION or self.stale_identifier_key)))
 
 
 class DocumentReviewPage(BaseModel):
     availability: Literal["ready", "disabled", "unavailable"]
     reviews: list[DocumentReview]
+    submitted_details: SubmittedDetails | None = None
+    identifier_comparisons: list[IdentifierComparison] = Field(default_factory=list)
 
 
 def submission_verification(db: Connection, target: Target, revision_id: UUID) -> Row | None:
     return db.execute("""
-        SELECT v.id, v.outcome, coalesce(sr.approval_status, cr.approval_status) AS review_status
+        SELECT v.id, v.outcome, coalesce(sr.approval_status, cr.approval_status) AS review_status,
+               v.submitted_business_name AS business_name, v.submitted_contact_name AS contact_name,
+               coalesce(v.submitted_station_address, sr.address) AS station_address
         FROM listing_verifications v
         LEFT JOIN station_revisions sr ON sr.id = v.station_revision_id
         LEFT JOIN charger_revisions cr ON cr.id = v.charger_revision_id
@@ -80,11 +90,23 @@ def document_review_results(target: Target, revision_id: UUID, _: Admin, db: Db)
     verification = submission_verification(db, target, revision_id)
     if verification is None:
         return DocumentReviewPage(availability="unavailable", reviews=[])
-    reviews = db.execute("""
-        SELECT * FROM nvidia_document_reviews WHERE verification_id = %s ORDER BY started_at DESC, document_id
+    key_tag = identifier_key_tag(scoped_identifier_key(verification["id"]))
+    rows = db.execute("""
+        SELECT r.*, d.document_type AS profile_document_type FROM nvidia_document_reviews r
+        LEFT JOIN operator_documents d ON r.source = 'profile' AND d.id = r.document_id
+        WHERE r.verification_id = %s ORDER BY r.started_at DESC, r.document_id
     """, (verification["id"],)).fetchall()
+    comparables = {}
+    for row in rows:
+        fingerprints = row["identifier_fingerprints"]
+        row["stale_identifier_key"] = bool(fingerprints) and fingerprints["key"] != key_tag
+        if row["status"] == "completed" and fingerprints and not row["stale_identifier_key"]:
+            comparables[row["profile_document_type"]] = fingerprints["values"]
     return DocumentReviewPage(availability="ready" if nvidia.api_key() else "disabled",
-                              reviews=[DocumentReview.model_validate(row) for row in reviews])
+                              reviews=[DocumentReview.model_validate(row) for row in rows],
+                              submitted_details=SubmittedDetails.model_validate(verification),
+                              identifier_comparisons=compare_identity_evidence(comparables.get("identity_proof", {}),
+                                                                              comparables.get("property_permission", {})))
 
 
 @router.post("/{target}/{revision_id}/document-ai")
@@ -110,6 +132,7 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
         raise HTTPException(503, "The PDF could not be checked. Try again or open the original for manual review.") from exc
 
     identity = (verification["id"], payload.source, payload.document_id)
+    identifier_key = scoped_identifier_key(verification["id"])
     attempt = uuid4()
     running = db.execute("""
         INSERT INTO nvidia_document_reviews AS r
@@ -118,10 +141,11 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
         ON CONFLICT (verification_id, source, document_id) DO UPDATE
         SET attempt_id = excluded.attempt_id, requested_by = excluded.requested_by, model = excluded.model,
             prompt_version = excluded.prompt_version, status = 'running', started_at = now(),
-            completed_at = NULL, observation = NULL, failure = NULL
+            completed_at = NULL, observation = NULL, failure = NULL, identifier_fingerprints = '{}'::jsonb
         WHERE r.status = 'failed' OR (r.status = 'running' AND r.started_at <= now() - %s)
+            OR (r.status = 'completed' AND (r.prompt_version <> excluded.prompt_version OR r.identifier_fingerprints->>'key' <> %s))
         RETURNING attempt_id
-    """, (*identity, attempt, admin["id"], nvidia.MODEL, nvidia.PROMPT_VERSION, ATTEMPT_LEASE)).fetchone()
+    """, (*identity, attempt, admin["id"], nvidia.MODEL, nvidia.PROMPT_VERSION, ATTEMPT_LEASE, identifier_key_tag(identifier_key))).fetchone()
     if running is None:
         existing = db.execute("""
             SELECT * FROM nvidia_document_reviews WHERE verification_id = %s AND source = %s AND document_id = %s
@@ -136,10 +160,13 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
     db.commit()
 
     observation, failure = None, None
+    fingerprints = {}
     model = nvidia.MODEL
     try:
-        result = nvidia.review_document(content, pdf_pages, key)
+        result, valid_numbers = nvidia.review_document(content, pdf_pages, key, document["document_type"],
+                                                       SubmittedDetails.model_validate(verification))
         observation = result.model_dump(mode="json")
+        fingerprints = fingerprint_identifiers(identifier_key, valid_numbers)
         if result.method == "ocr_only":
             model = nvidia.OCR_ENGINE
     except nvidia.DocumentReviewError as exc:
@@ -150,10 +177,11 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
             model = "poppler"
     status = "failed" if failure else "completed"
     saved = db.execute("""
-        UPDATE nvidia_document_reviews SET status = %s, observation = %s, failure = %s, model = %s, completed_at = now()
+        UPDATE nvidia_document_reviews SET status = %s, observation = %s, failure = %s, model = %s,
+                                          identifier_fingerprints = %s, completed_at = now()
         WHERE verification_id = %s AND source = %s AND document_id = %s AND attempt_id = %s
         RETURNING *
-    """, (status, Jsonb(observation) if observation is not None else None, failure, model, *identity, attempt)).fetchone()
+    """, (status, Jsonb(observation) if observation is not None else None, failure, model, Jsonb(fingerprints), *identity, attempt)).fetchone()
     if saved is None:
         raise HTTPException(409, "Another review has since started. Refresh to see the latest status.")
     audit(db, "nvidia_document_review_finished", revision_id, admin["id"],

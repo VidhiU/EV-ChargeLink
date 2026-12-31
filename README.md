@@ -73,6 +73,10 @@ Get a developer API key for the hosted Nemotron 3 Nano Omni model and set `CHARG
 
 Upload a synthetic PDF (one to five pages, without password protection), JPEG, PNG or WebP as an operator profile document or categorized listing proof, then submit a station or charger. As admin, open **Review Queue**, select the submission and choose the sample under **AI document review**. Confirm the sample is synthetic and click **Run AI check**. The app renders PDF pages and reads their visible text locally. NVIDIA receives the extracted text. The panel shows the detected type, text readability, apparent expiry and how many PDF pages yielded readable text. Photos and samples with little readable text need manual inspection. [Tesseract documentation](https://tesseract-ocr.github.io/tessdoc/)
 
+The review compares the relevant company or contact name and station address with the values saved at submission. It checks the property or service address on site documents and shows a match, possible mismatch or a reason to check manually. The admin can rerun earlier AI checks on pending submissions from the same panel.
+
+Identifier checks show whether a CIN, GSTIN, Udyam number, PAN or Aadhaar number follows its expected format. A masked or unreadable number goes to manual review. When an identity proof and a property permission both name the submitted operator, the panel can compare their PAN or Aadhaar numbers. Results and audit events show findings without the numbers. [CIN format](https://www.mcacdm.nic.in/docs/metadata.pdf#page=1) · [GSTIN format](https://www.gstcouncil.gov.in/sites/default/files/e-version-gst-flyers/Excise_51%20GST_Flyer_1030-Corr-Binder-230819.pdf#page=13) · [Udyam format](https://udyamregistration.gov.in/Udyam_Verify.aspx) · [PAN format](https://www.incometaxindia.gov.in/documents/d/guest/1-permanent-account-number-pan-pdf#page=2) · [Masked Aadhaar](https://www.uidai.gov.in/en/aadhaar-online-services)
+
 This integration runs on demand in development. Use fabricated samples with dummy data. The fixture verifier continues to handle its text samples. The admin makes the final listing decision.
 
 ### Test payment gateway

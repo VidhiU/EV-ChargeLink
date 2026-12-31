@@ -2907,6 +2907,19 @@ export interface components {
              */
             payout_destination: "demo_wallet" | "demo_bank";
         };
+        /** DocumentFieldCheck */
+        DocumentFieldCheck: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "business_name" | "contact_name" | "station_address";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "match" | "possible_mismatch" | "not_found" | "uncertain" | "not_submitted";
+        };
         /** DocumentObservation */
         DocumentObservation: {
             /** Detected Type */
@@ -2936,6 +2949,10 @@ export interface components {
             pdf_pages?: number | null;
             /** Pdf Pages With Text */
             pdf_pages_with_text?: number | null;
+            /** Field Checks */
+            field_checks?: components["schemas"]["DocumentFieldCheck"][];
+            /** Identifier Checks */
+            identifier_checks?: components["schemas"]["IdentifierCheck"][];
         };
         /** DocumentPolicy */
         DocumentPolicy: {
@@ -3004,6 +3021,9 @@ export interface components {
             availability: "ready" | "disabled" | "unavailable";
             /** Reviews */
             reviews: components["schemas"]["DocumentReview"][];
+            submitted_details?: components["schemas"]["SubmittedDetails"] | null;
+            /** Identifier Comparisons */
+            identifier_comparisons?: components["schemas"]["IdentifierComparison"][];
         };
         /** DraftCharger */
         DraftCharger: {
@@ -3606,6 +3626,29 @@ export interface components {
             opens_at: string;
             /** Closes At */
             closes_at: string | null;
+        };
+        /** IdentifierCheck */
+        IdentifierCheck: {
+            /** Kind */
+            kind?: ("cin" | "gstin" | "udyam" | "pan" | "aadhaar") | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "format_ok" | "invalid_format" | "missing" | "masked" | "uncertain";
+        };
+        /** IdentifierComparison */
+        IdentifierComparison: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cin" | "gstin" | "udyam" | "pan" | "aadhaar";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "match" | "possible_mismatch";
         };
         /** Identity */
         Identity: {
@@ -4638,6 +4681,15 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** SubmittedDetails */
+        SubmittedDetails: {
+            /** Business Name */
+            business_name: string | null;
+            /** Contact Name */
+            contact_name: string | null;
+            /** Station Address */
+            station_address: string | null;
         };
         /** TechnicalCheck */
         TechnicalCheck: {
