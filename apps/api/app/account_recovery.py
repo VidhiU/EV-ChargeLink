@@ -9,7 +9,7 @@ from app.auth import Bearer, CurrentAccount, lock_current_session, normalize_acc
 from app.database import Connection, Db, Row
 from app.email_links import EmailPurpose, MailSettings, mail_settings, queue_email_link, revoke_email_links, signed_link_id
 from app.events import audit, notify
-from app.schemas import Email, Role
+from app.schemas import Email, Role, validate_new_password
 
 
 router = APIRouter(prefix="/auth", tags=["account recovery"])
@@ -125,8 +125,10 @@ def confirm_email(payload: ConfirmLink, db: Db) -> None:
 def reset_password(payload: ResetPassword, db: Db) -> None:
     settings = required_mail_settings()
     password = payload.new_password.get_secret_value()
-    if not 12 <= len(password) <= 256:
-        raise HTTPException(422, "Use a password of 12 to 256 characters.")
+    try:
+        validate_new_password(password)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     account, link = lock_email_link(db, payload.token.get_secret_value(), "reset_password", settings)
     db.execute("UPDATE account_email_links SET consumed_at = now() WHERE id = %s", (link["id"],))
     db.execute("""

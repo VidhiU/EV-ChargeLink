@@ -14,6 +14,8 @@ docker compose up --build --wait
 
 Compose creates the local database, applies migrations, and seeds the demo data. Open [ChargeLink](http://127.0.0.1:3000) or the [FastAPI docs](http://127.0.0.1:8000/docs). To change the host ports, set `CHARGELINK_WEB_PORT` or `CHARGELINK_API_PORT` before starting Compose.
 
+The running app uses the main PostgreSQL database, `chargelink`. Use the [main database restore guide](<Documentation/Main Database.md>) to restore the seeded accounts, Mumbai and Pune stations, and booking data. The credentials below apply to the smaller starter dataset.
+
 | Workspace | Local sign-in |
 | --- | --- |
 | Driver | `driver@chargelink.test` / `driver-demo-only` |
@@ -34,7 +36,7 @@ Use a unique email and enter a password of at least 12 characters at the hidden 
 
 All three roles sign in with email and password and receive a signed JWT bearer access token. Next.js keeps it in the HTTP-only session cookie. The existing PostgreSQL session record allows logout and account disabling to invalidate tokens. Tokens expire after eight hours.
 
-First-time drivers can use **Create a driver account** on the sign-in page or open [driver registration](http://127.0.0.1:3000/driver/signup). Enter a name, email address and password of at least 12 characters to register, then complete vehicle and location onboarding. Drivers sign in with their registered email and password on subsequent visits. A contact number is optional in their profile. Registration checks email syntax and stores an Argon2 password hash in PostgreSQL.
+First-time drivers can use **Sign up as Driver** on the sign-in page or open [driver registration](http://127.0.0.1:3000/driver/signup). Enter a name, email address and password of at least 12 characters to register, then complete vehicle and location onboarding. Drivers sign in with their registered email and password on subsequent visits. A contact number is optional in their profile. Registration checks email syntax and stores an Argon2 password hash in PostgreSQL.
 
 ### Account email verification and password recovery
 
@@ -62,7 +64,7 @@ To keep local sessions valid across API restarts, create an ignored `.env` file 
 
 ## Try the booking flow
 
-1. Sign in as the operator. Upload the two required synthetic credentials from the dashboard's verification banner or **More → Verification documents**. Companies upload business registration and signatory ID. Private hosts upload identity and property permission. Then submit a station with one or more CCS2 chargers, operating hours and optional station or charger evidence. Add up to ten chargers per submission. Each sample may be up to 2 MB, with 8 MB total per form.
+1. Sign in as the operator. Upload the two required synthetic credentials from the dashboard's verification banner or **More → Verification documents**. Companies upload business registration and signatory ID. Private hosts upload identity and property permission. Then submit a station with one or more CCS2 chargers, operating hours and optional station evidence. Add up to ten chargers per submission. Each sample may be up to 2 MB, with 8 MB total per form.
 2. The document worker checks the credentials and the listing worker checks duplicates and technical details. Passing submissions publish automatically. Sign in as admin and open **Review Queue** for flagged submissions and make a manual decision. Operators can view the findings, revise a rejected item or request a manual appeal.
 3. Sign in as the driver. Find the approved station on the map or search for its public area. Pick your vehicle, charger, date, and one-hour slot. If today’s operating hours have passed, pick tomorrow.
 4. Continue to checkout and confirm a test payment. The reservation appears under **My Bookings** and the operator’s **Bookings & Slots**. The seeded Pune station is available for trying checkout directly.
@@ -77,7 +79,7 @@ The review compares the relevant company or contact name and station address wit
 
 Identifier checks show whether a CIN, GSTIN, Udyam number, PAN or Aadhaar number follows its expected format. A masked or unreadable number goes to manual review. When an identity proof and a property permission both name the submitted operator, the panel can compare their PAN or Aadhaar numbers. Results and audit events show findings without the numbers. [CIN format](https://www.mcacdm.nic.in/docs/metadata.pdf#page=1) · [GSTIN format](https://www.gstcouncil.gov.in/sites/default/files/e-version-gst-flyers/Excise_51%20GST_Flyer_1030-Corr-Binder-230819.pdf#page=13) · [Udyam format](https://udyamregistration.gov.in/Udyam_Verify.aspx) · [PAN format](https://www.incometaxindia.gov.in/documents/d/guest/1-permanent-account-number-pan-pdf#page=2) · [Masked Aadhaar](https://www.uidai.gov.in/en/aadhaar-online-services)
 
-The automatic workflow is restricted to fabricated samples in development. Missing required credentials block new submission. A passing document check requires readable text, the expected type, matching submitted details, applicable valid identifier formats and no readable expired date. Duplicate evidence, duplicate location, technical risk, uncertain results and provider errors route the listing to manual review; only passing stations and chargers go live automatically. Operators see the reason on the dashboard and station evidence tab. Optional station and charger photographs and specifications receive duplicate checks only. Previously published listings and older records are retained. `OPERATOR_DOCUMENT_VERIFICATION=fixture` is an explicit development-only setting for the historical fixture regression suites.
+The automatic workflow is restricted to fabricated samples in development. Missing required credentials block new submission. A passing document check requires readable text, the expected type, matching submitted details, applicable valid identifier formats and no readable expired date. Duplicate evidence, duplicate location, technical risk, uncertain results and provider errors route the listing to manual review; only passing stations and chargers go live automatically. Operators see the reason on the dashboard and station evidence tab. Optional station evidence and any charger files retained in older drafts receive duplicate checks only. Previously published listings and older records are retained. `OPERATOR_DOCUMENT_VERIFICATION=fixture` is an explicit development-only setting for the historical fixture regression suites.
 
 ### Test payment gateway
 
@@ -101,11 +103,11 @@ Operators can add charger batches to an existing station from its details page. 
 
 Use **Save draft** on the new station form to pause unfinished station and charger setup, including optional synthetic samples. Resume or discard drafts from **My Stations**. The draft enters verification only after **Submit for review**. Admins can select short or detailed operator verification explanations under **More → Verification**.
 
-On an existing station, open **Add chargers** and select **Save charger draft** to save an incomplete batch and its samples. Resume or discard it under **Saved charger drafts** on that station. Select **Submit chargers for review** when the batch is ready.
+On an existing station, open **Add chargers** and select **Save charger draft** to save an incomplete batch. Resume or discard it under **Saved charger drafts** on that station. Select **Submit chargers for review** when the batch is ready.
 
 Open **Submit station changes** and select **Save station change draft** to save edits to an existing station, including verification samples, replacement gallery photos and planned photo removals. Resume or discard the draft from the station dashboard. **Submit station for review** sends those changes through the usual review process.
 
-For an individual charger, open **Submit charger changes** and select **Save charger change draft**. The draft saves the rate, operating hours, charger details and evidence uploads. Resume or discard it from that charger's card. Drivers keep the approved rate and hours until the submitted changes are approved.
+For an individual charger, open **Submit charger changes** and select **Save charger change draft**. The draft saves the rate, operating hours and charger details. Resume or discard it from that charger's card. Drivers keep the approved rate and hours until the submitted changes are approved.
 
 Download booking payments as CSV from **Wallet & payouts** as an operator or **Payments & escrow** as an admin. The download includes every row matching the applied escrow, cancellation and booking confirmation date filters across all pages. Dates use IST and monetary amounts are in paise.
 

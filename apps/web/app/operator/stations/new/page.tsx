@@ -42,7 +42,7 @@ export default async function NewStation({ searchParams }: { searchParams: Promi
           </section>
           <section className="surface roomy form-section">
             <h2><span className="badge green">2</span> Chargers</h2>
-            <ChargerBatchFields offerProof={demo} drafts={draft?.chargers} />
+            <ChargerBatchFields drafts={draft?.chargers} />
           </section>
           <div className="form-submit">
             <p className="muted">Use files up to 2 MB each and 8 MB total, including gallery photos.

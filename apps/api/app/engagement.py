@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -12,7 +13,7 @@ from app.database import Connection, Db
 from app.evidence import operator_documents, queue_current_operator_reviews
 from app.listings import Name, VehicleInput, owned_station
 from app.operations import ComplaintHistoryFilters, ComplaintRecord, complaint_records
-from app.schemas import OperatorProfile, PayoutDestination, Phone, VehicleSummary
+from app.schemas import OPERATOR_PHONE_PATTERN, OperatorProfile, PayoutDestination, Phone, VehicleSummary
 
 router = APIRouter(tags=["accounts and engagement"])
 PaymentActivityKind = Literal["payment", "declined", "refund"]
@@ -124,8 +125,8 @@ def get_operator_profile(operator: Operator, db: Db) -> OperatorProfile:
 @router.patch("/operator/profile", status_code=204)
 def update_operator_profile(payload: OperatorProfileInput, operator: Operator, db: Db) -> None:
     if (operator["demo_only"] and payload.phone
-            and not (payload.phone.startswith("+919000001") and len(payload.phone) == 13)):
-        raise HTTPException(422, "Use a synthetic operator number such as +919000001001.")
+            and not re.fullmatch(OPERATOR_PHONE_PATTERN, payload.phone)):
+        raise HTTPException(422, "Use +919000001 followed by three digits for this operator account.")
     try:
         db.execute("UPDATE accounts SET display_name = %s, phone = %s WHERE id = %s",
                    (payload.display_name, payload.phone, operator["id"]))

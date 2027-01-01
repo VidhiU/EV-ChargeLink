@@ -12,10 +12,14 @@ DEMO_NAMESPACE = UUID("7987164f-094b-4bf0-b0b9-805ad5f81ea1")
 DEMO_DRIVER_PHONE = "+919000000001"
 DEMO_DRIVER_EMAIL = "driver@chargelink.test"
 DEMO_DRIVER_PASSWORD = "driver-demo-only"
+SEED_LOCK = 528330002
 
 
 def demo_id(name: str) -> UUID:
     return uuid5(DEMO_NAMESPACE, name)
+
+
+SHOWCASE_ADMIN_ID = demo_id("showcase:admin")
 
 
 def seed() -> None:
@@ -27,6 +31,10 @@ def seed() -> None:
     )
     driver_password_hash = password_hash.hash(DEMO_DRIVER_PASSWORD)
     with connect() as db, db.cursor() as cursor:
+        db.execute("SELECT pg_advisory_xact_lock(%s)", (SEED_LOCK,))
+        if db.execute("SELECT 1 FROM accounts WHERE id = %s", (SHOWCASE_ADMIN_ID,)).fetchone():
+            print("Showcase database detected. Skipping the starter dataset.")
+            return
         cursor.executemany("""
             INSERT INTO accounts (id, role, display_name, phone, email, password_hash, demo_only)
             VALUES (%s, %s, %s, %s, %s, %s, true) ON CONFLICT (id) DO NOTHING

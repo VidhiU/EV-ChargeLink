@@ -151,7 +151,7 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
               <input type="hidden" name="status" value={charger.availability_status === "active" ? "paused" : "active"} />
               <button className="outline-button">{charger.availability_status === "active" ? "Pause charger" : "Resume charger"}</button>
             </WorkflowForm>}
-            <ChargerRevisions stationId={station.id} charger={charger} startEdit={editChargerId === charger.id} offerProof={demo}
+            <ChargerRevisions stationId={station.id} charger={charger} startEdit={editChargerId === charger.id}
               awaitingReview={awaiting.has(charger.approval_status)} drafts={chargerRevisions.drafts.filter((item) => item.charger_id === charger.id)}
               draft={chargerRevisions.draft?.charger_id === charger.id ? chargerRevisions.draft : undefined} />
             {!awaiting.has(charger.approval_status) && <details className="edit-panel">
@@ -175,7 +175,7 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
           <Link className="outline-button" href={`/operator/bookings${query({ station_id: station.id, charger_id: charger.id })}`}>View session history</Link>
         </li>)}</ul>
       </details>}
-      <ChargerAdditions stationId={station.id} draftId={chargerDraftId} token={token} offerProof={demo} />
+      <ChargerAdditions stationId={station.id} draftId={chargerDraftId} token={token} />
     </div>
   );
 }

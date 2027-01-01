@@ -1,6 +1,5 @@
 import Link from "next/link";
 import type { Identity, Vehicle } from "@/lib/contracts";
-import { signOut } from "./actions";
 
 const navigation = {
   driver: [["Find Stations", "/driver"], ["My Bookings", "/driver/bookings"], ["My Vehicles", "/driver/vehicles"],
@@ -72,7 +71,6 @@ export function WorkspaceHeader({ account, active, vehicle, minimal = false }: {
                 ))}
               </nav>
             </details>}
-            <form action={signOut}><button className="quiet-button" type="submit">Sign out</button></form>
           </div>
         )}
       </div>

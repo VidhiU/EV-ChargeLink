@@ -18,7 +18,8 @@ export function GalleryFields({ photos = [], draftPhotos = [], removedSlots = []
           {current && <GalleryPhotoPreview photo={current} />}
           {draft && <p className="muted">Saved photo {draft.filename}</p>}
           <label className="field-label">{slot === 1 ? "Cover photo" : `Photo ${slot}`}
-            <input className="field" type="file" name={`gallery_photo_${slot}`} accept="image/jpeg,image/png,image/webp" />
+            <input className="field" type="file" name={`gallery_photo_${slot}`} accept="image/jpeg,image/png,image/webp"
+              title="Choose a JPEG, PNG or WebP gallery photo." />
           </label>
           {(current || draft || removed) && <label className="checkbox-label">
             <input type="checkbox" name="remove_photo_slot" value={slot} defaultChecked={removed} />Remove photo

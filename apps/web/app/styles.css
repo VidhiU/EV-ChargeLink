@@ -70,6 +70,7 @@ button:disabled { cursor: wait; opacity: .65; }
   box-shadow: 0 14px 45px #14252b10;
 }
 h1 { font-size: clamp(1.9rem, 5vw, 2.75rem); line-height: 1.12; letter-spacing: -.055em; }
+#sign-in-heading { text-align: center; }
 h2 { font-size: 1.35rem; letter-spacing: -.025em; margin-bottom: .85rem; }
 h3 { font-size: 1.12rem; }
 h4 { margin-top: 1.3rem; margin-bottom: .35rem; }
@@ -94,8 +95,6 @@ h4 { margin-top: 1.3rem; margin-bottom: .35rem; }
 .role-tabs a[aria-current="page"] { background: var(--panel); color: var(--teal); box-shadow: 0 1px 4px #14252b1a; }
 .role-tabs a:hover { color: var(--teal); }
 .sign-in-form { display: grid; gap: .5rem; }
-.demo-sign-in { margin-top: 1.2rem; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--bg); }
-.demo-sign-in .field-hint { margin-top: .35rem; }
 .signup-intro { margin: .65rem 0 1.4rem; color: var(--muted); }
 .sign-in-form label { font-size: .92rem; font-weight: 650; }
 .sign-in-form input:not([type="hidden"]) {

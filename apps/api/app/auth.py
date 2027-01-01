@@ -16,7 +16,8 @@ from psycopg.errors import UniqueViolation
 from app.database import Connection, Db, Row
 from app.email_links import mail_settings, queue_email_link, revoke_email_links
 from app.events import audit
-from app.schemas import DemoOperatorPhone, Email, Identity, PasswordLogin, PayoutDestination, Role, SessionStarted
+from app.schemas import (DemoOperatorPhone, Email, Identity, NewPassword, PasswordLogin,
+                         PayoutDestination, Role, SessionStarted, validate_new_password)
 from app.tokens import decode_access_token, issue_access_token
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -35,7 +36,7 @@ def normalize_account_email(email: str) -> str:
 class DriverSignup(BaseModel):
     display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     email: Email
-    password: Annotated[str, StringConstraints(min_length=12, max_length=256)]
+    password: NewPassword
 
     @field_validator("email")
     @classmethod
@@ -51,9 +52,17 @@ class DemoOperatorSignup(BaseModel):
     company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     operator_type: Literal["authorized", "private"]
     email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.test$")]
-    password: Annotated[str, StringConstraints(min_length=12, max_length=256)]
+    password: NewPassword
     phone: DemoOperatorPhone | None = None
     payout_destination: PayoutDestination = "demo_wallet"
+
+    @field_validator("email")
+    @classmethod
+    def validate_address(cls, email: str) -> str:
+        try:
+            return normalize_account_email(email)
+        except EmailNotValidError as exc:
+            raise ValueError("Enter a valid email address ending in .test.") from exc
 
 
 class PasswordChange(BaseModel):
@@ -263,7 +272,11 @@ def change_password(payload: PasswordChange, account: CurrentAccount, credential
                     response: Response) -> SessionStarted:
     current = payload.current_password.get_secret_value()
     new = payload.new_password.get_secret_value()
-    if not 1 <= len(current) <= 256 or not 12 <= len(new) <= 256 or new == current:
+    try:
+        validate_new_password(new)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not 1 <= len(current) <= 256 or new == current:
         raise HTTPException(422, "Use a different password of 12 to 256 characters and enter your current password.")
     locked, session = lock_current_session(db, account, credentials)
     if shared_demo_account(locked):

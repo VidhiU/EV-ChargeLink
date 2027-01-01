@@ -282,7 +282,7 @@ def discover_stations(
     east: Annotated[float | None, Query(ge=-180, le=180)] = None,
 ) -> list[PublicStation]:
     if minimum_kw is not None and maximum_kw is not None and minimum_kw > maximum_kw:
-        raise HTTPException(422, "Minimum power must be less than maximum power.")
+        raise HTTPException(422, "Minimum power must be less than or equal to maximum power.")
     if (latitude is None) != (longitude is None) or (radius_km is not None and latitude is None):
         raise HTTPException(422, "Provide both latitude and longitude to search nearby.")
     has_bounds = any(value is not None for value in (south, north, west, east))

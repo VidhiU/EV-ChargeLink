@@ -3,16 +3,27 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 
 Role = Literal["driver", "operator", "admin"]
 PayoutDestination = Literal["demo_wallet", "demo_bank"]
-Phone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+[1-9][0-9]{7,14}$")]
+PHONE_PATTERN = r"^\+[1-9][0-9]{7,14}$"
+OPERATOR_PHONE_PATTERN = r"^\+919000001[0-9]{3}$"
+Phone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=PHONE_PATTERN)]
 Email = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
 ContactEmail = Annotated[str, StringConstraints(strip_whitespace=True, max_length=254,
                                                 pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
-DemoOperatorPhone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+919000001[0-9]{3}$")]
+DemoOperatorPhone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=OPERATOR_PHONE_PATTERN)]
+
+
+def validate_new_password(password: str) -> str:
+    if not 12 <= len(password) <= 256 or not password.strip():
+        raise ValueError("Use 12 to 256 characters, including at least one non-space character.")
+    return password
+
+
+NewPassword = Annotated[str, StringConstraints(min_length=12, max_length=256), AfterValidator(validate_new_password)]
 
 
 class PasswordLogin(BaseModel):

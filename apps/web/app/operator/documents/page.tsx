@@ -30,7 +30,8 @@ export default async function OperatorDocumentsPage() {
         </div>}
         {demo && <WorkflowForm action={uploadOperatorDocument} key={document?.id ?? type}>
           <input type="hidden" name="document_type" value={type} />
-          <label className="field-label">{document ? "Replace document" : "Choose document"}<input className="field" name="document" type="file" required /></label>
+          <label className="field-label">{document ? "Replace document" : "Choose document"}<input className="field" name="document" type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf" title="Choose a JPEG, PNG, WebP or PDF document." required /></label>
           {evidence.automatic_verification && required.has(type) && <label className="checkbox-label">
             <input type="checkbox" name="synthetic_confirmed" required /> I confirm this is a sample document and authorize automated verification.
           </label>}

@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { api, requireWorkspace } from "@/lib/api";
+import { api, ApiError, requireWorkspace } from "@/lib/api";
 import { amenities, demoStationRevisionId, query, rupees } from "@/lib/booking-ui";
 import type { Schema, Vehicle } from "@/lib/contracts";
 import { readDriverLocation } from "@/lib/driver-location";
@@ -30,14 +30,18 @@ export default async function DriverDiscovery({ searchParams }: {
   const nearby = searchArea || placeQuery || radius === "all" ? null : location;
   const center = searchArea ?? nearby;
   const bounds = searchArea?.bounds;
-  const [stations, favorites] = await Promise.all([api<Schema["PublicStation"][]>(`/api/v1/driver/stations${query({
+  const [catalog, favorites] = await Promise.all([api<Schema["PublicStation"][]>(`/api/v1/driver/stations${query({
     place: searchArea ? undefined : placeQuery, vehicle_id: selected.id, compatible: filters.compatible === "false" ? "false" : undefined,
     charger_type: filters.charger_type === "AC" || filters.charger_type === "DC" ? filters.charger_type : undefined,
     station_type: filters.station_type, minimum_kw: filters.minimum_kw, maximum_kw: filters.maximum_kw,
     minimum_rating: filters.minimum_rating, facility: filters.facility, available_today: filters.available_today,
     latitude: center?.latitude.toString(), longitude: center?.longitude.toString(), radius_km: nearby ? radius : undefined,
     south: bounds?.south.toString(), north: bounds?.north.toString(), west: bounds?.west.toString(), east: bounds?.east.toString(),
-  })}`, {}, token), api<{ id: string }[]>("/api/v1/driver/favorites", {}, token)]);
+  })}`, {}, token).then((stations) => ({ stations, error: undefined })).catch((error: unknown) => {
+    if (!(error instanceof ApiError) || error.status !== 422) throw error;
+    return { stations: [], error: error.message };
+  }), api<{ id: string }[]>("/api/v1/driver/favorites", {}, token)]);
+  const { stations } = catalog;
   const favoriteIds = new Set(favorites.map((favorite) => favorite.id));
   const stationHref = (id: string) => `/driver/stations/${id}${query({ vehicle: selected.id })}`;
   const pins = stations.map((station) => ({
@@ -97,7 +101,8 @@ export default async function DriverDiscovery({ searchParams }: {
             {searchArea?.approximate && <small className="muted">Approximate search area</small>}
             <Link href={`/driver${query({ ...filters, place: undefined, area: undefined })}`}>Clear search</Link>
           </div>}
-          <p className="discovery-count"><span aria-hidden="true" className="status-dot" /> {stations.length} charging {stations.length === 1 ? "station" : "stations"}{nearby && ` within ${radius} km`}</p>
+          {catalog.error ? <p className="form-error" role="alert">{catalog.error}</p>
+            : <p className="discovery-count"><span aria-hidden="true" className="status-dot" /> {stations.length} charging {stations.length === 1 ? "station" : "stations"}{nearby && ` within ${radius} km`}</p>}
           <ul className="discovery-results">
             {stations.map((station) => (
               <li className="surface discovery-card" key={station.id}>
@@ -117,7 +122,7 @@ export default async function DriverDiscovery({ searchParams }: {
               </li>
             ))}
           </ul>
-          {!stations.length && <p className="muted empty-message">{searchArea ? `No charging stations found in ${searchArea.label} matching your filters.`
+          {!catalog.error && !stations.length && <p className="muted empty-message">{searchArea ? `No charging stations found in ${searchArea.label} matching your filters.`
             : "No charging stations match these filters."}{nearby && " Try a larger radius or choose All stations."}</p>}
         </section>
         <StationMap pins={pins} locate position={nearby} searchArea={searchArea} tileUrl={process.env.MAP_TILE_URL || defaultMapTileUrl} />

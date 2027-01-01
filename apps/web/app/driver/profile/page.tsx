@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { api, requireWorkspace } from "@/lib/api";
+import { contactPhonePattern } from "@/lib/form-validation";
 import type { Schema } from "@/lib/contracts";
 import { WorkflowForm } from "@/app/workflow-form";
 import { saveDriverProfile } from "@/app/booking-actions";
@@ -21,7 +22,9 @@ export default async function DriverProfile({ searchParams }: { searchParams: Pr
       <label className="field-label">Name<input className="field" name="display_name" defaultValue={profile.display_name} maxLength={120} required /></label>
       <label className="field-label">Registered email<input className="field" type="email" value={profile.email} readOnly /></label>
       <label className="field-label">Contact number (optional)<input className="field" name="phone" type="tel" autoComplete="tel"
-        defaultValue={profile.phone ?? ""} placeholder="+91" maxLength={16} /></label>
+        defaultValue={profile.phone ?? ""} placeholder="+91" maxLength={16}
+        pattern={contactPhonePattern} title="Enter + and the country code, followed by digits with no spaces or hyphens." /></label>
+      <p className="field-hint">Include your country code, such as +91 for India.</p>
       <button className="green-button" type="submit">Continue to vehicle details →</button>
     </WorkflowForm>
     <EmailVerification security={security} />
@@ -73,7 +76,8 @@ export default async function DriverProfile({ searchParams }: { searchParams: Pr
                 <label className="field-label">Full name<span className="profile-input-wrap"><input className="field" name="display_name"
                   defaultValue={profile.display_name} maxLength={120} autoComplete="name" required /><ProfileIcon name="driver-name" /></span></label>
                 <label className="field-label">Contact number (optional)<span className="profile-input-wrap"><input className="field" name="phone"
-                  type="tel" autoComplete="tel" defaultValue={profile.phone ?? ""} placeholder="+91" maxLength={16} /><ProfileIcon name="driver-phone" /></span></label>
+                  type="tel" autoComplete="tel" defaultValue={profile.phone ?? ""} placeholder="+91" maxLength={16}
+                  pattern={contactPhonePattern} title="Enter + and the country code, followed by digits with no spaces or hyphens." /><ProfileIcon name="driver-phone" /></span></label>
                 <label className="field-label">Registered email<span className="profile-input-wrap"><input className="field" type="email"
                   value={profile.email} readOnly /><ProfileIcon name="driver-email" /></span></label>
                 <label className="field-label">Default vehicle<input className="field" value={`${vehicle.make} ${vehicle.model} · ${vehicle.connector_type}`} readOnly /></label>

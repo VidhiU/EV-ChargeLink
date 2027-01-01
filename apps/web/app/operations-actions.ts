@@ -17,10 +17,18 @@ function id(form: FormData) {
   return value;
 }
 
-function paise(value: string) {
-  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(value)) throw new ApiError(422, "Enter an amount in rupees.");
+function paise(value: string, errorMessage = "Enter an amount in rupees with up to two decimal places.") {
+  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(value)) throw new ApiError(422, errorMessage);
   const [whole, fraction = ""] = value.split(".");
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+
+function requiredInteger(form: FormData, name: string, label: string) {
+  const value = field(form, name);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new ApiError(422, `Enter a whole number for ${label}.`);
+  }
+  return Number(value);
 }
 
 function handle(error: unknown): FormState {
@@ -56,7 +64,7 @@ export async function driverTool(_: FormState, form: FormData): Promise<FormStat
       }
       case "review":
         await api(`/api/v1/driver/bookings/${target}/review`, json({
-          rating: Number(field(form, "rating")), content: field(form, "content"),
+          rating: requiredInteger(form, "rating", "rating"), content: field(form, "content"),
         }), token);
         revalidatePath(`/driver/bookings/${target}`);
         break;
@@ -147,17 +155,17 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
     const action = field(form, "action");
     if (action === "settings") {
       await api("/api/v1/admin/settings", json({
-        commission_bps: Math.round(Number(field(form, "commission_percent")) * 100), hold_minutes: Number(field(form, "hold_minutes")),
-        escrow_hours: Number(field(form, "escrow_hours")), advance_days: Number(field(form, "advance_days")),
-        escalation_hours: Number(field(form, "escalation_hours")), minimum_withdrawal_paise: paise(field(form, "minimum")),
+        commission_bps: paise(field(form, "commission_percent"), "Enter a commission percentage with up to two decimal places."), hold_minutes: requiredInteger(form, "hold_minutes", "payment hold"),
+        escrow_hours: requiredInteger(form, "escrow_hours", "escrow time"), advance_days: requiredInteger(form, "advance_days", "advance booking days"),
+        escalation_hours: requiredInteger(form, "escalation_hours", "complaint escalation time"), minimum_withdrawal_paise: paise(field(form, "minimum")),
       }, "PUT"), token);
       revalidatePath("/admin/settings");
     } else if (action === "verification-settings") {
       await api("/api/v1/admin/verification/settings", json({
-        auto_decisions: form.has("auto_decisions"), approve_threshold: Number(field(form, "approve_threshold")),
-        reject_threshold: Number(field(form, "reject_threshold")), audit_percent: Number(field(form, "audit_percent")),
-        prior_approvals: Number(field(form, "prior_approvals")),
-        max_auto_chargers: Number(field(form, "max_auto_chargers")),
+        auto_decisions: form.has("auto_decisions"), approve_threshold: requiredInteger(form, "approve_threshold", "approval threshold"),
+        reject_threshold: requiredInteger(form, "reject_threshold", "rejection threshold"), audit_percent: requiredInteger(form, "audit_percent", "audit sample"),
+        prior_approvals: requiredInteger(form, "prior_approvals", "prior approvals"),
+        max_auto_chargers: requiredInteger(form, "max_auto_chargers", "maximum automatic chargers"),
         operator_explanation_detail: field(form, "operator_explanation_detail"),
         required_authorized_documents: form.getAll("required_authorized_documents").map(String),
         required_private_documents: form.getAll("required_private_documents").map(String),

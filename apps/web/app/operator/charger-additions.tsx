@@ -6,8 +6,8 @@ import { discardChargerDraft, submitListingChange } from "@/app/booking-actions"
 import { WorkflowForm } from "@/app/workflow-form";
 import { ChargerBatchFields } from "./charger-batch-fields";
 
-export async function ChargerAdditions({ stationId, draftId, token, offerProof }: {
-  stationId: string; draftId?: string; token: string; offerProof: boolean;
+export async function ChargerAdditions({ stationId, draftId, token }: {
+  stationId: string; draftId?: string; token: string;
 }) {
   const path = `/operator/stations/${stationId}`;
   const endpoint = `/api/v1/operator/stations/${stationId}/charger-drafts` as const;
@@ -50,8 +50,7 @@ export async function ChargerAdditions({ stationId, draftId, token, offerProof }
           <input type="hidden" name="charger_draft_id" value={draft.id} />
           <input type="hidden" name="draft_version" value={draft.version} />
         </>}
-        <ChargerBatchFields offerProof={offerProof} drafts={draft?.chargers} />
-        {offerProof && <p className="muted">Maximum 2 MB per file and 8 MB per submission.</p>}
+        <ChargerBatchFields drafts={draft?.chargers} />
         <div className="inline-form">
           <button className="outline-button" type="submit" name="intent" value="draft" formNoValidate>Save charger draft</button>
           <button className="green-button" type="submit" name="intent" value="submit">Submit chargers for review</button>

@@ -40,8 +40,11 @@ export default async function DriverStationPage({ params, searchParams }: {
     ?? station.chargers[0];
   const today = istDay();
   const lastDay = istDay(new Date(Date.now() + policy.advance_days * 24 * 60 * 60 * 1000));
-  const date = fields.date && /^\d{4}-\d{2}-\d{2}$/.test(fields.date) && fields.date >= today && fields.date <= lastDay
-    ? fields.date : today;
+  const requestedDay = fields.date ?? today;
+  const parsedDay = new Date(`${requestedDay}T00:00:00Z`);
+  const validDay = /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && Number.isFinite(parsedDay.getTime())
+    && parsedDay.toISOString().slice(0, 10) === requestedDay && requestedDay >= today && requestedDay <= lastDay;
+  const date = validDay ? requestedDay : today;
   const slots = await api<Schema["SlotView"][]>(`/api/v1/driver/chargers/${charger.id}/slots${query({ day: date })}`, {}, token);
   const compatible = charger.connector_type === vehicle?.connector_type;
   const available = slots.some((slot) => slot.status === "available");
@@ -105,6 +108,7 @@ export default async function DriverStationPage({ params, searchParams }: {
               <input className="field" type="date" id="slot-date" name="date" min={today} max={lastDay} defaultValue={date} required />
               <button type="submit" className="outline-button">Show slots</button>
             </form>
+            {!validDay && <p className="form-error" role="alert">Choose a date from {today} through {lastDay}. Showing today's slots.</p>}
             {!slots.length && <p className="muted">This charger has no operating hours on this date.</p>}
             {slots.length > 0 && !available && <p className="muted">No slots remain on this date. Choose another date.</p>}
             <ul className="slot-preview">
