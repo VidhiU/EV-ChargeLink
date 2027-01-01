@@ -6,9 +6,9 @@ import { BookingDateFilters, HistoryFilterActions, searchValue, type HistorySear
 import { Empty, OperationsPage, Status } from "@/app/operations-ui";
 
 const labels = {
-  payment: { status: "paid", amount: "Amount paid", reference: "Test payment reference" },
-  declined: { status: "declined", amount: "Attempted charge", reference: "Test attempt reference" },
-  refund: { status: "refunded", amount: "Amount refunded", reference: "Original test payment reference" },
+  payment: { status: "paid", amount: "Amount paid", reference: "Payment reference" },
+  declined: { status: "declined", amount: "Attempted charge", reference: "Attempt reference" },
+  refund: { status: "refunded", amount: "Amount refunded", reference: "Original payment reference" },
 };
 
 export default async function PaymentHistory({ searchParams }: { searchParams: Promise<HistorySearch> }) {
@@ -54,7 +54,7 @@ export default async function PaymentHistory({ searchParams }: { searchParams: P
         </time></p>
         <p className="price-line"><span>{refundPending || refundFailed ? "Refund amount" : label.amount}</span><strong>{rupees(entry.amount_paise)}</strong></p>
         {(entry.gateway_reference || entry.payment_reference) && <div>
-          <p className="muted">{entry.gateway_reference ? "Gateway reference" : label.reference}</p><p className="booking-code">{entry.gateway_reference || entry.payment_reference}</p>
+          <p className="muted">{entry.gateway_reference ? "Transaction reference" : label.reference}</p><p className="booking-code">{entry.gateway_reference || entry.payment_reference}</p>
         </div>}
         <Link className="outline-button" href={`/driver/bookings/${entry.booking_id}`}>View booking</Link>
       </li>;

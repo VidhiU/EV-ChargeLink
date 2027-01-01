@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { api, getSession } from "@/lib/api";
@@ -22,7 +23,7 @@ export default async function NotificationPage() {
     {!rows.length && <Empty>No notifications yet.</Empty>}
     {rows.some((item) => !item.read_at) && <WorkflowForm action={readInbox}><button className="outline-button">Mark all as read</button></WorkflowForm>}
     <ul className="stack-list">{rows.map((item) => <li className="surface row-card" key={item.id}>
-      <div>{item.link?.startsWith("/") && !item.link.startsWith("//") ? <Link href={item.link}>{item.message}</Link> : item.message}
+      <div>{item.link?.startsWith("/") && !item.link.startsWith("//") ? <Link href={item.link}>{displayCopy(item.message)}</Link> : displayCopy(item.message)}
         <p className="muted">{istDate(item.created_at)} · {istTime(item.created_at)} IST</p></div>
       {!item.read_at && <span className="badge green">New</span>}
     </li>)}</ul>

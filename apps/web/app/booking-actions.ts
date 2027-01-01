@@ -29,7 +29,7 @@ function pricePaise(price: string) {
 async function sampleProof(form: FormData, field: string) {
   const file = form.get(field);
   if (!(file instanceof File) || !file.size) return undefined;
-  if (file.size > sampleFileLimit) throw new ApiError(422, `Use sample files no larger than ${sampleFileLimitLabel} each.`);
+  if (file.size > sampleFileLimit) throw new ApiError(422, `Use files no larger than ${sampleFileLimitLabel} each.`);
   return { filename: file.name, base64: Buffer.from(await file.arrayBuffer()).toString("base64") };
 }
 
@@ -291,13 +291,16 @@ export async function uploadOperatorDocument(_: FormState, form: FormData): Prom
   try {
     const documentType = value(form, "document_type");
     const proof = await sampleProof(form, "document");
-    if (!documentType || !proof) throw new ApiError(422, "Choose a sample document to upload.");
-    await api(`/api/v1/operator/documents/${encodeURIComponent(documentType)}`, json(proof), token);
+    if (!documentType || !proof) throw new ApiError(422, "Choose a document to upload.");
+    await api(`/api/v1/operator/documents/${encodeURIComponent(documentType)}`, json({
+      ...proof, synthetic_confirmed: form.get("synthetic_confirmed") === "on",
+    }), token);
   } catch (error) {
     return errorState(error);
   }
   revalidatePath("/operator/documents");
-  return { notice: "Document uploaded." };
+  revalidatePath("/operator");
+  return { notice: "Document uploaded for verification." };
 }
 
 export async function decideReview(_: FormState, form: FormData): Promise<FormState> {
@@ -328,7 +331,7 @@ export async function checkReviewDocument(_: FormState, form: FormData): Promise
       source, document_id, synthetic_confirmed: form.get("synthetic_confirmed") === "on",
     }), token);
     revalidatePath("/admin/reviews");
-    if (result.status === "failed") return { error: "NVIDIA could not complete this check. See the result below." };
+    if (result.status === "failed") return { error: "Automatic verification could not be completed. See the result below." };
     return { notice: result.status === "running" ? "A review is already running. Refresh to see its status." : "AI check complete." };
   } catch (error) {
     if (error instanceof ApiError && error.status === 503) return { error: error.message };
@@ -393,10 +396,10 @@ export async function testPayment(_: FormState, form: FormData): Promise<FormSta
       result: value(form, "result"),
       request_id: value(form, "result") === "decline" ? randomUUID() : value(form, "request_id"),
     }), token);
-    if (response.attempt_status === "declined") return { error: "Test payment declined. You can retry before the hold expires." };
+    if (response.attempt_status === "declined") return { error: "Payment declined. You can retry before the hold expires." };
     if (response.attempt_status === "authorized") {
       revalidatePath(`/driver/bookings/${bookingId}`);
-      return { notice: "Test payment authorized. Waiting for the gateway to confirm capture." };
+      return { notice: "Payment authorized. Waiting for confirmation." };
     }
   } catch (error) {
     revalidatePath(`/driver/bookings/${bookingId}`);
@@ -422,8 +425,8 @@ export async function verifyGatewayCheckout(bookingId: string, payment: Schema["
     const booking = await api<Schema["BookingView"]>(`/api/v1/driver/bookings/${encodeURIComponent(bookingId)}/checkout/verify`, json(payment), token);
     revalidatePath("/driver/bookings");
     revalidatePath(`/driver/bookings/${bookingId}`);
-    return { notice: booking.status === "confirmed" ? "Payment captured and reservation confirmed." : "Waiting for gateway reconciliation." };
+    return { notice: booking.status === "confirmed" ? "Payment received and reservation confirmed." : "Waiting for payment confirmation." };
   } catch (error) {
-    return error instanceof ApiError && error.status === 503 ? { notice: "Waiting for gateway verification of the payment." } : errorState(error);
+    return error instanceof ApiError && error.status === 503 ? { notice: "Waiting for payment confirmation." } : errorState(error);
   }
 }

@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EvidenceDocuments, TechnicalChecks } from "@/app/evidence-ui";
@@ -28,9 +29,9 @@ export default async function VerificationSamplePage({ params }: { params: Promi
     <section className="surface roomy stack-list">
       <h2>{sample.name}</h2>
       <p>{sample.operator_name} · {titleCase(sample.target)} · Automatically approved {istDate(sample.completed_at)} {istTime(sample.completed_at)} IST</p>
-      <p className="muted">{sample.model_version}{sample.confidence != null && ` · Confidence ${sample.confidence}%`}{sample.risk && ` · ${titleCase(sample.risk)} risk`}</p>
+      <p className="muted">{sample.confidence != null && `Confidence ${sample.confidence}% · `}{sample.risk && `${titleCase(sample.risk)} risk`}</p>
       {sample.findings.length > 0 && <ul className="activity-list">
-        {sample.findings.map((finding, index) => <li key={index}>{finding}</li>)}
+        {sample.findings.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}
       </ul>}
       <TechnicalChecks checks={sample.technical_checks} />
       {sample.photos.length > 0 && <section>
@@ -50,7 +51,7 @@ export default async function VerificationSamplePage({ params }: { params: Promi
       <ReviewForm sampleId={sample.id} />
       {sample.can_revoke && <details className="edit-panel">
         <summary>Revoke approval</summary>
-        <p className="muted">Revocation suspends the listing, cancels upcoming confirmed bookings, and issues simulated refunds.</p>
+        <p className="muted">Revocation suspends the listing, cancels upcoming confirmed bookings, and issues refunds.</p>
         <ReviewForm sampleId={sample.id} revoke />
       </details>}
     </section>}

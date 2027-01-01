@@ -12,7 +12,8 @@ from psycopg.types.json import Jsonb
 from app.auth import Admin, CurrentAccount, Driver, Operator, require_development
 from app.database import Connection, Db, Row
 from app.evidence import (ChargerProof, DocumentType, EvidenceCheck, EvidenceFile, SampleProof, StationProof,
-                          capture_verifications, decode_proof, operator_verification_findings, private_download)
+                          automatic_operator_verification, capture_verifications, decode_proof,
+                          operator_verification_findings, private_download, required_ai_documents)
 from app.events import audit, notify, notify_admins
 from app.gallery import GalleryChanges, gallery_by_revision, gallery_requires_review, save_gallery
 from app.listing_checks import TechnicalCheck
@@ -153,6 +154,7 @@ class ReviewItem(BaseModel):
     details: dict[str, str]
     proof: ProofSummary | None
     verification_outcome: str | None = None
+    verification_mode: str | None = None
     confidence: int | None = None
     findings: list[str] = Field(default_factory=list)
     documents: list[EvidenceFile] = Field(default_factory=list)
@@ -170,6 +172,9 @@ class ListingEvidence(BaseModel):
     status: str
     submitted_at: str
     verification_outcome: str | None
+    verification_mode: str | None = None
+    checks: list[EvidenceCheck] = Field(default_factory=list)
+    technical_checks: list[TechnicalCheck] = Field(default_factory=list)
     findings: list[str] = Field(default_factory=list)
     documents: list[EvidenceFile]
     operator_documents: list[EvidenceFile]
@@ -336,7 +341,8 @@ def create_station_records(db: Connection, operator_id: UUID, payload: SetupInpu
     revisions: list[tuple[TARGET, UUID]] = [("station", revision)]
     revisions.extend(("charger", rev) for _, rev in chargers)
     capture_verifications(db, operator_id, station, revisions, gallery_review_required=gallery_requires_review(db, revision))
-    notify_admins(db, f"listing:new:{station}", "A new station and its chargers need review.", "/admin/reviews")
+    if not automatic_operator_verification():
+        notify_admins(db, f"listing:new:{station}", "A new station and its chargers need review.", "/admin/reviews")
     return station
 
 
@@ -354,7 +360,8 @@ def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID,
         raise HTTPException(409, "The station has a newer revision. Start a new draft from the current station before submitting.")
     revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
     capture_verifications(db, operator_id, station_id, [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
-    notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
+    if not automatic_operator_verification():
+        notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
     return revision
 
 
@@ -370,7 +377,8 @@ def submit_new_chargers(db: Connection, operator_id: UUID, station_id: UUID, cha
     created = insert_chargers(db, station_id, chargers)
     capture_verifications(db, operator_id, station_id, [("charger", revision) for _, revision in created])
     message = "A new charger needs review." if len(created) == 1 else f"{len(created)} new chargers need review."
-    notify_admins(db, f"listing:new:{created[0][0]}", message, "/admin/reviews")
+    if not automatic_operator_verification():
+        notify_admins(db, f"listing:new:{created[0][0]}", message, "/admin/reviews")
     return [charger_id for charger_id, _ in created]
 
 
@@ -395,7 +403,8 @@ def submit_charger_revision(db: Connection, operator_id: UUID, station_id: UUID,
         raise HTTPException(409, "The charger has a newer revision. Start a new draft from the current charger before submitting.")
     revision = insert_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
     capture_verifications(db, operator_id, station_id, [("charger", revision)])
-    notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
+    if not automatic_operator_verification():
+        notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
     return revision
 
 
@@ -435,6 +444,7 @@ def listing_evidence(station_id: UUID, operator: Operator, db: Db) -> list[Listi
     rows = db.execute("""
         SELECT r.id, 'station' AS target, r.name, r.approval_status AS status, r.created_at,
                v.id AS verification_id, v.outcome AS verification_outcome,
+               v.rules_snapshot->>'verification_mode' AS verification_mode,
                coalesce(v.findings, '[]'::jsonb) AS findings, v.rules_snapshot, coalesce(v.checks, '[]'::jsonb) AS checks,
                coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents,
                coalesce(v.technical_checks, '[]'::jsonb) AS technical_checks
@@ -442,7 +452,7 @@ def listing_evidence(station_id: UUID, operator: Operator, db: Db) -> list[Listi
         WHERE r.station_id = %s
         UNION ALL
         SELECT r.id, 'charger', concat(r.connector_type, ' charger'), r.approval_status, r.created_at,
-               v.id, v.outcome, coalesce(v.findings, '[]'::jsonb), v.rules_snapshot, coalesce(v.checks, '[]'::jsonb),
+               v.id, v.outcome, v.rules_snapshot->>'verification_mode', coalesce(v.findings, '[]'::jsonb), v.rules_snapshot, coalesce(v.checks, '[]'::jsonb),
                coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb), coalesce(v.technical_checks, '[]'::jsonb)
         FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
         LEFT JOIN listing_verifications v ON v.charger_revision_id = r.id
@@ -461,6 +471,7 @@ def review_queue(_: Admin, db: Db) -> list[ReviewItem]:
                r.created_at, jsonb_build_object('Type', r.station_type, 'Address', r.address,
                      'Coordinates', concat(r.latitude, ', ', r.longitude)) AS details,
                v.id AS verification_id, v.outcome AS verification_outcome, v.confidence,
+               v.rules_snapshot->>'verification_mode' AS verification_mode,
                coalesce(v.findings, '[]'::jsonb) AS findings,
                coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb) AS required_documents,
                coalesce(v.checks, '[]'::jsonb) AS checks, coalesce(v.technical_checks, '[]'::jsonb) AS technical_checks
@@ -473,7 +484,7 @@ def review_queue(_: Admin, db: Db) -> list[ReviewItem]:
                r.approval_status, r.created_at,
                jsonb_build_object('Connector', r.connector_type, 'Charger', concat(r.charger_type, ' · ', r.power_kw, ' kW'),
                                   'Hourly rate', concat('₹', to_char(r.price_per_hour_paise / 100.0, 'FM999999990.00'))),
-               v.id, v.outcome, v.confidence, coalesce(v.findings, '[]'::jsonb),
+               v.id, v.outcome, v.confidence, v.rules_snapshot->>'verification_mode', coalesce(v.findings, '[]'::jsonb),
                coalesce(v.rules_snapshot->'required_documents', '[]'::jsonb), coalesce(v.checks, '[]'::jsonb),
                coalesce(v.technical_checks, '[]'::jsonb)
         FROM charger_revisions r JOIN chargers c ON c.id = r.charger_id
@@ -533,6 +544,20 @@ def apply_listing_decision(
     eligible_states = ("rejected",) if appeal else REVIEW_STATES
     if revision["approval_status"] not in eligible_states:
         raise HTTPException(409, "This submission has already been decided.")
+    if action == "approve" and automatic_operator_verification():
+        # Older pending submissions must also have captured the operator's required
+        # documents. The historical published revisions and transactions stay intact.
+        station_id = listing["id"] if target == "station" else db.execute(
+            "SELECT station_id FROM chargers WHERE id=%s", (listing["id"],)).fetchone()["station_id"]
+        profile = db.execute("""
+            SELECT p.operator_type FROM stations s JOIN operator_profiles p ON p.account_id=s.operator_id WHERE s.id=%s
+        """, (station_id,)).fetchone()
+        docs = db.execute(sql.SQL("""
+            SELECT d.document_type FROM verification_operator_documents m JOIN operator_documents d ON d.id=m.document_id
+            JOIN listing_verifications v ON v.id=m.verification_id WHERE v.{}=%s
+        """).format(verification_fk), (revision_id,)).fetchall()
+        if not set(required_ai_documents(profile["operator_type"])).issubset({row["document_type"] for row in docs}):
+            raise HTTPException(409, "Required operator documents were missing at submission. Ask the operator to upload the documents and resubmit.")
     if action == "start_review":
         db.execute(sql.SQL("UPDATE {} SET approval_status = 'under_review' WHERE id = %s").format(revisions), (revision_id,))
         audit(db, "listing_review_started", revision_id, admin_id)

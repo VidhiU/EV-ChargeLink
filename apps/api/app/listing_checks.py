@@ -71,17 +71,17 @@ def station_checks(db: Connection, item: Row, policy: dict) -> list[TechnicalChe
                EXISTS (
                    SELECT 1 FROM station_gallery_photos p JOIN station_revisions r ON r.id = p.station_revision_id
                    JOIN stations s ON s.id = r.station_id JOIN submitted m ON m.fingerprint = sha256(p.content)
-                   WHERE s.operator_id <> %s
+                   WHERE s.operator_id <> %s OR (%s AND s.id <> %s)
                ) AS duplicate
-    """, (item["revision_id"], item["operator_id"])).fetchone()
+    """, (item["revision_id"], item["operator_id"], policy.get("duplicate_gallery_across_stations", False), item["station_id"])).fetchone()
     checks = [TechnicalCheck(check_type="duplicate_location", outcome="manual" if nearby_duplicate else "pass",
                              risk="high" if nearby_duplicate else "low",
                              explanation=f"Another operator has a submitted or published station within {threshold} metres. Check the pinned location." if nearby_duplicate else
                              f"No matching active or submitted location from another operator within {threshold} metres.")]
     checks.append(TechnicalCheck(check_type="duplicate_gallery", outcome="manual" if gallery["duplicate"] else "pass" if gallery["has_photos"] else "not_available",
                                  risk="high" if gallery["duplicate"] else "low",
-                                 explanation="A matching normalized gallery image was previously uploaded by another operator." if gallery["duplicate"] else
-                                 "Gallery images have no exact cross-operator match." if gallery["has_photos"] else "No gallery photos were submitted."))
+                                 explanation="A matching normalized gallery image was previously uploaded for another listing." if gallery["duplicate"] else
+                                 "Gallery images have no exact duplicate match." if gallery["has_photos"] else "No gallery photos were submitted."))
     return checks
 
 

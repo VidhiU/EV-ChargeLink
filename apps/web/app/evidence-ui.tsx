@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import type { Schema } from "@/lib/contracts";
 import { istDate, titleCase } from "@/lib/booking-ui";
 import { Status } from "./operations-ui";
@@ -15,7 +16,7 @@ const labels: Record<string, string> = {
   installation_photo: "Installation photo",
   charger_datasheet: "Charger specification or datasheet",
   charger_photo: "Charger and connector photo",
-  legacy_sample: "Uncategorized sample proof",
+  legacy_sample: "Other supporting document",
 };
 
 export function documentLabel(type: string) {
@@ -36,7 +37,7 @@ export function TechnicalChecks({ checks = [] }: { checks?: Schema["TechnicalChe
         <span className={`badge ${check.outcome === "pass" ? "green" : check.outcome === "manual" ? "amber" : "subtle"}`}>
           {check.outcome === "manual" ? "Review needed" : titleCase(check.outcome)}
         </span></div>
-      <p>{check.explanation} <span className="muted">· {titleCase(check.risk)} risk</span></p>
+      <p>{displayCopy(check.explanation)} <span className="muted">· {titleCase(check.risk)} risk</span></p>
     </li>)}</ul>
   </section>;
 }
@@ -63,6 +64,7 @@ export function EvidenceDocuments({ documents, operatorDocuments, required, chec
           const check = result.get(document.id);
           return <li className="tinted-panel" key={document.id}>
             <div className="card-heading"><strong>{documentLabel(document.document_type)}</strong>{check && <Status status={check.outcome} />}</div>
+            {check && <p>{displayCopy(check.explanation)}</p>}
             <p className="muted">Uploaded {istDate(document.created_at)}</p>
             <DocumentLink document={document} profile={profile} />
           </li>;
@@ -72,10 +74,15 @@ export function EvidenceDocuments({ documents, operatorDocuments, required, chec
 }
 
 export function ProfileDocumentResult({ document }: { document: Schema["OperatorDocumentRecord"] }) {
+  const labels: Record<string, string> = { pass: "AI verified", manual: "AI flagged · manual review", error: "AI unavailable · manual review",
+    queued: "Queued for AI review", running: "AI review in progress", consent_required: "Upload document for verification",
+    awaiting_station: "Awaiting station address" };
   return <>
     <div className="card-heading"><strong>{documentLabel(document.document_type)}</strong>
-      {document.verification_outcome ? <Status status={document.verification_outcome} /> : <Status status="awaiting listing review" />}</div>
+      {document.ai_status ? <span className={`badge ${document.ai_status === "pass" ? "green" : "amber"}`}>{labels[document.ai_status] ?? titleCase(document.ai_status)}</span>
+        : document.verification_outcome ? <Status status={document.verification_outcome} /> : <Status status="awaiting listing review" />}</div>
     <p className="muted">Uploaded {istDate(document.created_at)}{document.checked_at && ` · Checked ${istDate(document.checked_at)}`}</p>
+    {!!document.ai_findings?.length && <ul className="activity-list">{document.ai_findings.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}</ul>}
     <DocumentLink document={document} profile />
   </>;
 }

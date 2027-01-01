@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { api, requireWorkspace } from "@/lib/api";
 import { istDate, istTime, rupees, titleCase } from "@/lib/booking-ui";
@@ -33,7 +34,7 @@ export default async function AdminDashboard() {
         <div className="flow-heading"><h1>Platform Overview</h1><Link href="/admin/reviews" className="green-button">Review Queue</Link></div>
         <dl className="metrics">{totals.map(([label, count]) => <div className="surface roomy" key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
         <section className="past-bookings">
-          <div className="flow-heading"><h2>Test payment totals</h2><Link href="/admin/payments" className="outline-button">Payments &amp; escrow</Link></div>
+          <div className="flow-heading"><h2>Payment totals</h2><Link href="/admin/payments" className="outline-button">Payments &amp; escrow</Link></div>
           <dl className="metrics">{money.map(([label, amount]) => <div className="surface roomy" key={label}>
             <dt>{label}</dt><dd>{rupees(amount)}</dd>
           </div>)}</dl>
@@ -55,14 +56,14 @@ export default async function AdminDashboard() {
             <li className="surface roomy" key={run.id}>
               <h3>{run.station_name} · {titleCase(run.target)} submission</h3>
               <p className="muted">{istDate(run.completed_at)} · {istTime(run.completed_at)} IST</p>
-              <ul className="activity-list">{run.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
+              <ul className="activity-list">{run.findings.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}</ul>
             </li>
           ))}</ul> : <p className="surface roomy muted">No verification errors or timeouts recorded in the last 30 days.</p>}
         </section>
         <section className="past-bookings"><h2>Recent Approval Decisions</h2>
           <ul className="stack-list">{overview.recent_decisions.map((decision, index) => (
             <li className="surface row-card" key={`${decision.created_at}-${index}`}>
-              <div><h3>{decision.target}</h3><p className="muted">{decision.reason}</p>
+              <div><h3>{decision.target}</h3><p className="muted">{decision.reason ? displayCopy(decision.reason) : ""}</p>
                 <p className="muted">{istDate(decision.created_at)} · {istTime(decision.created_at)} IST</p></div>
               <span className={`badge ${decision.decision === "approved" ? "green" : "subtle"}`}>{titleCase(decision.decision)}</span>
             </li>

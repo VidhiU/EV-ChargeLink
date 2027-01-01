@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { HistoryFilterActions, searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { Empty, Status } from "@/app/operations-ui";
@@ -15,7 +16,7 @@ export function WithdrawalList({ rows, admin = false }: { rows: Withdrawal[]; ad
       {row.decided_at && <p>Reviewed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST</p>}
       {row.payout_status && <p className="muted">Gateway · {titleCase(row.payout_status)}</p>}
       {row.payout_reference && <p className="booking-code">{row.payout_reference}</p>}
-      {row.reason && <p>{row.reason}</p>}
+      {row.reason && <p>{displayCopy(row.reason)}</p>}
       {admin && <Link className="outline-button" href={`/admin/withdrawals/${row.id}`}>
         {row.status === "requested" ? "Review request" : "View request"}
       </Link>}

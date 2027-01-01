@@ -12,7 +12,7 @@ from app.database import Connection, Db, Row
 from app.document_comparison import SubmittedDetails
 from app.document_identifiers import IdentifierComparison, compare_identity_evidence, fingerprint_identifiers, identifier_key_tag, scoped_identifier_key
 from app.events import audit
-from app.evidence import Target
+from app.evidence import COMPANY_DOCUMENTS, HOST_AI_DOCUMENTS, Target, automatic_operator_verification
 from app.listings import REVIEW_STATES
 
 
@@ -57,6 +57,7 @@ class DocumentReviewPage(BaseModel):
 def submission_verification(db: Connection, target: Target, revision_id: UUID) -> Row | None:
     return db.execute("""
         SELECT v.id, v.outcome, coalesce(sr.approval_status, cr.approval_status) AS review_status,
+               v.rules_snapshot->>'verification_mode' AS verification_mode,
                v.submitted_business_name AS business_name, v.submitted_contact_name AS contact_name,
                coalesce(v.submitted_station_address, sr.address) AS station_address
         FROM listing_verifications v
@@ -122,6 +123,9 @@ def run_document_review(target: Target, revision_id: UUID, payload: DocumentRevi
     if verification["review_status"] not in REVIEW_STATES or verification["outcome"] == "pending":
         raise HTTPException(409, "This submission is no longer awaiting manual review.")
     document = attached_document(db, verification["id"], payload)
+    if automatic_operator_verification() and (verification["verification_mode"] == "operator_ai" or payload.source != "profile"
+                                             or document["document_type"] not in (*COMPANY_DOCUMENTS, *HOST_AI_DOCUMENTS)):
+        raise HTTPException(409, "Automatic verification checks operator credentials only. Listing evidence is checked for duplicates.")
     if document["document_type"] == "legacy_sample":
         raise HTTPException(422, "Choose a categorized evidence file.")
     try:

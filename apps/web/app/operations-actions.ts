@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { api, ApiError, getSession, requireWorkspace } from "@/lib/api";
 import { isRole } from "@/lib/contracts";
 import { sampleFileLimit } from "@/lib/uploads";
+import { titleCase } from "@/lib/booking-ui";
 import type { FormState } from "./workflow-form";
 
 const field = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
@@ -207,7 +208,7 @@ export async function adminTool(_: FormState, form: FormData): Promise<FormState
         revalidatePath("/admin/payments/exceptions");
         revalidatePath("/admin/withdrawals");
         revalidatePath("/admin/audit");
-        return { notice: `Provider status checked. Reported status is ${result.provider_status}.` };
+        return { notice: `Payment status: ${titleCase(result.provider_status)}.` };
       } catch (error) {
         if (error instanceof ApiError && error.status === 503) return { error: error.message };
         throw error;

@@ -7,8 +7,8 @@ export function SampleDocumentField({ title, documentType, prefix = "", saved }:
   return <div className="sample-document-field">
     <label className="field-label">{title}<input className="field" type="file" name={`${prefix}${documentType}`} /></label>
     {previous && <div className="inline-form">
-      <span className="muted">Saved sample: {previous.filename}</span>
-      <label className="checkbox-label"><input type="checkbox" name={`${prefix}remove_document`} value={documentType} />Remove saved sample</label>
+      <span className="muted">Saved document: {previous.filename}</span>
+      <label className="checkbox-label"><input type="checkbox" name={`${prefix}remove_document`} value={documentType} />Remove saved document</label>
     </div>}
   </div>;
 }

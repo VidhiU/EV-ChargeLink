@@ -5,13 +5,15 @@ import type { Schema, Station } from "@/lib/contracts";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { WorkflowForm } from "@/app/workflow-form";
 import { discardStationDraft } from "@/app/booking-actions";
+import { OperatorVerificationBanner } from "./verification-banner";
 
 export default async function OperatorStations({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   const { account, token } = await requireWorkspace("operator");
   const { q = "", status = "" } = await searchParams;
-  const [stations, drafts] = await Promise.all([
+  const [stations, drafts, evidence] = await Promise.all([
     api<Station[]>("/api/v1/operator/stations", {}, token),
     api<Schema["DraftSummary"][]>("/api/v1/operator/station-drafts", {}, token),
+    api<Schema["OperatorDocuments"]>("/api/v1/operator/documents", {}, token),
   ]);
   const matches = stations.filter((station) =>
     `${station.name} ${station.address}`.toLowerCase().includes(q.trim().toLowerCase()) &&
@@ -29,6 +31,7 @@ export default async function OperatorStations({ searchParams }: { searchParams:
           <div><h1>My Stations</h1><p className="muted">Manage charging locations, availability, and approval status.</p></div>
           <Link href="/operator/stations/new" className="green-button">+ Add New Station</Link>
         </div>
+        {evidence.automatic_verification && <OperatorVerificationBanner evidence={evidence} pendingListing={stations.some((station) => station.verification_outcome === "pending")} />}
         <form className="inline-form operator-filter" aria-label="Search your stations">
           <input className="field" type="search" name="q" aria-label="Station name or area" placeholder="Search stations by name or area…" defaultValue={q} />
           <select className="field" name="status" aria-label="Station status" defaultValue={status}>
@@ -55,6 +58,8 @@ export default async function OperatorStations({ searchParams }: { searchParams:
                 <span className={`badge ${station.approval_status === "approved" ? "green" : "subtle"}`}>
                   {titleCase(station.approval_status === "approved" ? station.availability_status : station.approval_status)}
                 </span>
+                {station.approval_status === "approved" && <span className="badge green">{station.approval_actor === "ai" ? "AI verified" : "Admin verified"}</span>}
+                {["submitted", "resubmitted", "under_review"].includes(station.approval_status) && station.verification_outcome && <span className="badge amber">{station.verification_outcome === "pending" ? "Verification in progress" : "Manual review required"}</span>}
               </h2>
               <p className="muted">{station.address}</p>
               <p className="muted">{station.chargers.length} {station.chargers.length === 1 ? "charger" : "chargers"}</p>

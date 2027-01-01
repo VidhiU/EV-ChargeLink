@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { paths } from "./api.generated";
 import type { Identity, Role } from "./contracts";
+import { displayCopy } from "./display-copy";
 
 export const sessionCookie = "chargelink_session";
 export const apiBase = process.env.API_URL ?? "http://127.0.0.1:8000";
@@ -11,7 +12,7 @@ type ApiPath = ResolvedPath<keyof paths>;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
-    super(message);
+    super(displayCopy(message));
   }
 }
 

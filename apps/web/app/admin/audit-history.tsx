@@ -2,7 +2,8 @@ import Link from "next/link";
 import { BookingDateFilters, HistoryFilterActions, searchValue, type HistorySearch } from "@/app/booking-history-filters";
 import { Empty, Status } from "@/app/operations-ui";
 import { api, ApiError } from "@/lib/api";
-import { istDate, istTime, query, titleCase } from "@/lib/booking-ui";
+import { istDate, istTime, query, rupees, titleCase } from "@/lib/booking-ui";
+import { displayCopy } from "@/lib/display-copy";
 import type { Schema } from "@/lib/contracts";
 
 const path = "/admin/audit";
@@ -33,8 +34,8 @@ export async function AuditHistory({ search, token }: { search: HistorySearch; t
       {filters.target_id && <>
         <input type="hidden" name="target_id" value={filters.target_id} />
         <div className="inline-form">
-          <span>Target <code>{filters.target_id}</code></span>
-          <Link className="outline-button" href={path + query({ ...filters, target_id: undefined })}>Clear target</Link>
+          <span>Record reference <code>{filters.target_id}</code></span>
+          <Link className="outline-button" href={path + query({ ...filters, target_id: undefined })}>Clear reference</Link>
         </div>
       </>}
       <div className="history-filter-fields">
@@ -65,12 +66,26 @@ export async function AuditHistory({ search, token }: { search: HistorySearch; t
 function AuditEvent({ entry }: { entry: Schema["AuditHistoryEntry"] }) {
   const data = entry.data;
   const outcome = typeof data.outcome === "string" ? data.outcome : undefined;
-  const model = typeof data.model === "string" ? data.model : undefined;
   const confidence = typeof data.confidence === "number" ? data.confidence : undefined;
   const risk = typeof data.risk === "string" ? data.risk : undefined;
   const findings = Array.isArray(data.findings)
     ? data.findings.filter((item): item is string => typeof item === "string" && item !== entry.reason) : [];
   const verification = entry.source === "ai";
+  const details: [string, string][] = [];
+  if (typeof data.amount_paise === "number") details.push(["Amount", rupees(data.amount_paise)]);
+  if (typeof data.reference === "string") details.push(["Transaction reference", data.reference]);
+  if (typeof data.provider_status === "string") details.push(["Payment status", titleCase(data.provider_status)]);
+  if (typeof data.status === "string") details.push(["Review status", titleCase(data.status)]);
+  if (typeof data.commission_bps === "number") details.push(["Commission", `${data.commission_bps / 100}%`]);
+  if (typeof data.escrow_hours === "number") details.push(["Escrow period", `${data.escrow_hours} hours`]);
+  if (typeof data.hold_minutes === "number") details.push(["Reservation hold", `${data.hold_minutes} minutes`]);
+  if (typeof data.advance_days === "number") details.push(["Advance bookings", `${data.advance_days} days`]);
+  if (typeof data.minimum_withdrawal_paise === "number") details.push(["Minimum withdrawal", rupees(data.minimum_withdrawal_paise)]);
+  if (typeof data.escalation_hours === "number") details.push(["Complaint escalation window", `${data.escalation_hours} hours`]);
+  if (typeof data.auto_decisions === "boolean") details.push(["Automatic listing approval", data.auto_decisions ? "Enabled" : "Disabled"]);
+  if (typeof data.audit_percent === "number") details.push(["Approval audit share", `${data.audit_percent}%`]);
+  if (typeof data.session_count === "number") details.push(["Signed-out sessions", String(data.session_count)]);
+  if (typeof data.audit_outcome === "string") details.push(["Audit outcome", titleCase(data.audit_outcome)]);
   return <>
     <div className="card-heading">
       <h2>{titleCase(entry.action)}</h2>
@@ -79,20 +94,19 @@ function AuditEvent({ entry }: { entry: Schema["AuditHistoryEntry"] }) {
     <p className="muted">{entry.actor_name ? `${entry.actor_name} · ${sourceLabels[entry.source]}` : sourceLabels[entry.source]} ·{" "}
       <time dateTime={entry.created_at}>{istDate(entry.created_at)} {istTime(entry.created_at)} IST</time>
     </p>
-    {entry.reason && <p>{entry.reason}</p>}
-    {entry.target_id && <p>Target{" "}<Link href={path + query({ target_id: entry.target_id })}><code>{entry.target_id}</code></Link></p>}
-    {verification && (model || confidence != null || risk || data.sampled === true) && <div className="inline-form">
-      {model && <span>Model {model}</span>}
+    {entry.reason && <p>{displayCopy(entry.reason)}</p>}
+    {entry.target_id && <p>Record reference{" "}<Link href={path + query({ target_id: entry.target_id })}><code>{entry.target_id}</code></Link></p>}
+    {verification && (confidence != null || risk || data.sampled === true) && <div className="inline-form">
       {confidence != null && <span>Confidence {confidence}%</span>}
       {risk && <span>{titleCase(risk)} risk</span>}
       {data.sampled === true && <span>Sampled for audit</span>}
     </div>}
     {verification && findings.length > 0 && <ul className="activity-list">
-      {findings.map((finding, index) => <li key={index}>{finding}</li>)}
+      {findings.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}
     </ul>}
-    {Object.keys(data).length > 0 && <details className="edit-panel">
-      <summary>Recorded data</summary>
-      <pre className="audit-data">{JSON.stringify(data, null, 2)}</pre>
+    {details.length > 0 && <details className="edit-panel">
+      <summary>Activity details</summary>
+      <dl className="booking-facts">{details.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </details>}
   </>;
 }

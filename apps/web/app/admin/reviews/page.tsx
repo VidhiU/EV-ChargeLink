@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
 import { istDate, istTime, query, titleCase } from "@/lib/booking-ui";
@@ -67,7 +68,7 @@ async function PendingSubmissions({ token, selected, q }: { token: string; selec
         <h2>{item.name}</h2><p className="muted">{item.operator_name} · {istDate(item.submitted_at)}</p>
         {item.verification_outcome && <div className="tinted-panel">
           <strong>Verification {item.verification_outcome}{item.confidence != null && ` · ${item.confidence}%`}</strong>
-          <ul className="activity-list">{item.findings?.map((finding) => <li key={finding}>{finding}</li>)}</ul>
+          <ul className="activity-list">{item.findings?.map((finding) => <li key={finding}>{displayCopy(finding)}</li>)}</ul>
         </div>}
         <dl className="review-facts">
           {Object.entries(item.details).map(([label, detail]) => <div className="tinted-panel" key={label}>
@@ -85,7 +86,9 @@ async function PendingSubmissions({ token, selected, q }: { token: string; selec
         <h3>Uploaded Verification Documents</h3>
         <EvidenceDocuments documents={item.documents ?? []} operatorDocuments={item.operator_documents ?? []}
           required={item.required_documents ?? []} checks={item.checks ?? []} />
-        <DocumentAIReview item={item} token={token} />
+        {item.verification_mode === "operator_ai" ? <div className="tinted-panel">
+          <h3>Automatic AI credential review</h3><p>The operator's required documents were checked automatically. The results above explain why this submission needs a manual decision.</p>
+        </div> : <DocumentAIReview item={item} token={token} />}
         <WorkflowForm key={item.id} action={decideReview}>
           <input type="hidden" name="revision_id" value={item.id} />
           <input type="hidden" name="target" value={item.target} />

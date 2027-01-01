@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
@@ -13,7 +14,7 @@ import { ChargerAdditions } from "../../charger-additions";
 import { ChargerRevisions, loadChargerRevisionDrafts } from "../../charger-revisions";
 import { StationRevisions } from "../../station-revisions";
 import { ReviewList } from "../../review-list";
-import { EvidenceDocuments } from "@/app/evidence-ui";
+import { EvidenceDocuments, TechnicalChecks } from "@/app/evidence-ui";
 import { GalleryPreviews } from "@/app/gallery-photos";
 
 const awaiting = new Set(["submitted", "under_review", "resubmitted"]);
@@ -60,11 +61,12 @@ export default async function OperatorStationDetails({ params, searchParams }: {
       <ul className="stack-list">{evidence.map((entry) => <li className="surface roomy stack-list" key={entry.id}>
         <div className="card-heading"><h3>{entry.name} · {titleCase(entry.target)}</h3><Status status={entry.status} /></div>
         <p className="muted">Submitted {istDate(entry.submitted_at)}{entry.verification_outcome && ` · Verification ${titleCase(entry.verification_outcome)}`}</p>
-        {Boolean(entry.findings?.length) && <ul className="activity-list">{entry.findings?.map((finding, index) => <li key={index}>{finding}</li>)}</ul>}
+        {Boolean(entry.findings?.length) && <ul className="activity-list">{entry.findings?.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}</ul>}
         {entry.target === "station" && <div><h4>Driver gallery for this revision</h4>
           {entry.photos?.length ? <GalleryPreviews photos={entry.photos} /> : <p className="muted">No photos.</p>}
         </div>}
-        <EvidenceDocuments documents={entry.documents} operatorDocuments={entry.operator_documents} required={entry.required_documents} />
+        <TechnicalChecks checks={entry.technical_checks} />
+        <EvidenceDocuments documents={entry.documents} operatorDocuments={entry.operator_documents} required={entry.required_documents} checks={entry.checks} />
       </li>)}</ul>
     </section>;
   } else {
@@ -80,6 +82,7 @@ export default async function OperatorStationDetails({ params, searchParams }: {
       <div className="flow-heading"><div><h1>{station.name}</h1><p className="muted">{station.address}</p></div>
         <div className="inline-form">
           <span className={`badge ${station.approval_status === "approved" ? "green" : "subtle"}`}>{titleCase(station.approval_status)}</span>
+          {station.approval_status === "approved" && <span className="badge green">{station.approval_actor === "ai" ? "AI verified" : "Admin verified"}</span>}
           <span className="badge subtle">{titleCase(station.availability_status)}</span>
         </div>
       </div>
@@ -117,7 +120,7 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
         <input type="hidden" name="status" value={station.availability_status === "active" ? "paused" : "active"} />
         <button className="outline-button">{station.availability_status === "active" ? "Pause station" : "Resume station"}</button>
       </WorkflowForm>}
-      {station.approval_status === "rejected" && <p className="surface roomy form-error">{station.approval_reason}</p>}
+      {station.approval_status === "rejected" && <p className="surface roomy form-error">{displayCopy(station.approval_reason ?? "")}</p>}
       <StationRevisions station={station} draftId={stationDraftId} token={token} offerProof={demo} awaitingReview={awaiting.has(station.approval_status)} />
       <section className="surface roomy">
         <div className="flow-heading"><h2>Availability timeline</h2>
@@ -137,7 +140,7 @@ async function StationAvailability({ station, day, chargerDraftId, stationDraftI
                 <span className="badge subtle">{titleCase(charger.availability_status)}</span>
               </div></div>
             <p className="muted">{rupees(charger.price_per_hour_paise)} per hour</p>
-            {charger.approval_status === "rejected" && <p className="form-error">{charger.approval_reason}</p>}
+            {charger.approval_status === "rejected" && <p className="form-error">{displayCopy(charger.approval_reason ?? "")}</p>}
             {availability[charger.id] && <ol className="timeline" aria-label={`Charger ${index + 1} hourly availability`}>
               {availability[charger.id].map((slot) => <li className={`tile-${slot.status}`} key={slot.starts_at}>
                 {istRange(slot.starts_at, slot.ends_at)}<strong>{titleCase(slot.status)}</strong>

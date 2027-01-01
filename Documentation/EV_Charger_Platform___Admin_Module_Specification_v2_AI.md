@@ -1,5 +1,7 @@
 # EV Charger Platform — Admin Module Specification (AI-Assisted)
 
+**Updated verification scope.** Authorized company operators must submit business registration and authorized signatory ID. Private hosts must submit identity proof and property ownership or permission. The platform automatically checks only these credentials and reuses the checked versions for listing submissions. Optional station and charger evidence receives exact-duplicate checks. A passing operator credential review with clear duplicate and technical checks allows automatic publication, including the first station. Failed, uncertain, duplicate or technical-risk findings go to manual review. Missing credentials block new submissions. These decisions supersede the earlier photo AI, minimum prior approval and automatic rejection rules in this document; retained historical submissions keep their captured policy.
+
 20 November 2026 · Version 2.0 · Companion to the User and Operator Module Specifications
 
 > **What changed from version 1.0:** the admin no longer reviews every submission by hand. An AI verification engine checks the documents an operator uploads, and it automatically approves, rejects or escalates each station, charger and change request. The admin handles exceptions, oversight, complaints, money and platform settings.

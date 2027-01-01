@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, requireWorkspace } from "@/lib/api";
@@ -10,7 +11,7 @@ import { ComplaintHistory } from "@/app/complaint-history";
 import { WorkflowForm } from "@/app/workflow-form";
 import { ledgerFilters, loadPaymentLedger, PaymentLedger } from "@/app/payment-ledger";
 import type { HistorySearch } from "@/app/booking-history-filters";
-import { companyDocuments, documentLabel, hostDocuments, TechnicalChecks } from "@/app/evidence-ui";
+import { documentLabel, TechnicalChecks } from "@/app/evidence-ui";
 import { AuditHistory } from "../audit-history";
 import { WithdrawalHistory } from "@/app/withdrawal-history";
 
@@ -38,45 +39,35 @@ export default async function AdminPage({ params, searchParams }: {
     ]);
     return <OperationsPage account={account} active="/admin/verification" title="Verification oversight">
       <Link className="outline-button" href="/admin/verification/samples">Sampled approvals</Link>
-      <section className="surface roomy"><h2>Synthetic verifier settings</h2>
-        <p className="muted">Automatic decisions apply only to recognized demo fixtures. The first station, duplicate evidence and batches above the charger limit go to manual review.</p>
+      <section className="surface roomy"><h2>Operator AI verification settings</h2>
+        <p className="muted">Authorized company registrations and signatory IDs, or private host identity and property permissions, are reviewed automatically. Unsuccessful, duplicate or technical-risk checks go to the manual queue.</p>
         <WorkflowForm action={adminTool}><input type="hidden" name="action" value="verification-settings" />
-          <label><input name="auto_decisions" type="checkbox" defaultChecked={settings.auto_decisions} /> Allow automatic demo decisions</label>
+          <label><input name="auto_decisions" type="checkbox" defaultChecked={settings.auto_decisions} /> Automatically publish eligible listings</label>
           <div className="form-grid">
-            <label className="field-label">Approval threshold<input className="field" name="approve_threshold" type="number" min="1" max="100" defaultValue={settings.approve_threshold} required /></label>
-            <label className="field-label">Rejection threshold<input className="field" name="reject_threshold" type="number" min="0" max="99" defaultValue={settings.reject_threshold} required /></label>
             <label className="field-label">Audit sample (%)<input className="field" name="audit_percent" type="number" min="0" max="100" defaultValue={settings.audit_percent} required /></label>
-            <label className="field-label">Minimum prior approvals<input className="field" name="prior_approvals" type="number" min="1" max="100" defaultValue={settings.prior_approvals} required /></label>
-            <label className="field-label">Maximum chargers for automatic decisions<input className="field" name="max_auto_chargers" type="number" min="1" max="10" defaultValue={settings.max_auto_chargers} required /></label>
-            <label className="field-label">Operator explanation detail<select className="field" name="operator_explanation_detail" defaultValue={settings.operator_explanation_detail}>
-              <option value="summary">Short reason categories</option><option value="detailed">Detailed verification findings</option>
-            </select></label>
           </div>
-          <fieldset className="form-fields"><legend className="field-label">Required authorized company documents</legend>
-            {companyDocuments.map((type) => <label className="checkbox-label" key={type}>
-              <input type="checkbox" name="required_authorized_documents" value={type} defaultChecked={settings.required_authorized_documents?.includes(type)} /> {documentLabel(type)}
-            </label>)}
-          </fieldset>
-          <fieldset className="form-fields"><legend className="field-label">Required private host documents</legend>
-            {hostDocuments.map((type) => <label className="checkbox-label" key={type}>
-              <input type="checkbox" name="required_private_documents" value={type} defaultChecked={settings.required_private_documents?.includes(type)} /> {documentLabel(type)}
-            </label>)}
-          </fieldset>
-          <p className="muted">Changes apply to new submissions. Existing reviews retain their captured requirements, thresholds, batch limit and explanation policy.</p>
-          <button className="green-button">Save verifier settings</button>
+          <input type="hidden" name="approve_threshold" value={settings.approve_threshold} />
+          <input type="hidden" name="reject_threshold" value={settings.reject_threshold} />
+          <input type="hidden" name="prior_approvals" value={settings.prior_approvals} />
+          <input type="hidden" name="max_auto_chargers" value={settings.max_auto_chargers} />
+          <input type="hidden" name="operator_explanation_detail" value={settings.operator_explanation_detail} />
+          {settings.required_authorized_documents?.map(type => <input key={type} type="hidden" name="required_authorized_documents" value={type} />)}
+          {settings.required_private_documents?.map(type => <input key={type} type="hidden" name="required_private_documents" value={type} />)}
+          <p className="muted">Changes apply to new submissions. Operators see the AI and technical review findings.</p>
+          <button className="green-button">Save verification settings</button>
         </WorkflowForm>
       </section>
       {!rows.length && <Empty>No verification runs yet.</Empty>}
       <ul className="stack-list">{rows.map((row) => <li key={row.id} className="surface roomy">
         <div className="card-heading"><h2>{row.station_name}</h2><Status status={row.outcome} /></div>
-        <p className="muted">{row.model_version}{row.confidence != null && ` · Confidence ${row.confidence}%`}
-          {row.risk && ` · ${titleCase(row.risk)} risk`}</p>
-        <ul className="activity-list">{row.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
+        <p className="muted">{row.confidence != null && `Confidence ${row.confidence}% · `}
+          {row.risk && `${titleCase(row.risk)} risk`}</p>
+        <ul className="activity-list">{row.findings.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}</ul>
         <TechnicalChecks checks={row.technical_checks} />
         {row.checks?.length > 0 && <details className="edit-panel"><summary>Individual document checks ({row.checks.length})</summary>
           <ul className="activity-list">{row.checks.map((check, index) => <li key={index}>
             <div className="card-heading"><strong>{documentLabel(check.document_type)}</strong><Status status={check.outcome} /></div>
-            <p>{check.explanation} · {titleCase(check.risk)} risk{check.confidence != null && ` · ${check.confidence}%`}</p>
+            <p>{displayCopy(check.explanation)} · {titleCase(check.risk)} risk{check.confidence != null && ` · ${check.confidence}%`}</p>
           </li>)}</ul>
         </details>}
         <div className="inline-form">
@@ -105,22 +96,22 @@ export default async function AdminPage({ params, searchParams }: {
         ["Refunds requiring review", summary.refund_failed_paise ?? 0], ["Paid out to operators", summary.paid_out_paise]].map(([label, amount]) =>
         <div className="surface roomy" key={label}><dt>{label}</dt><dd>{rupees(Number(amount))}</dd></div>)}</dl>
       <section className="surface roomy stack-list">
-        <div className="card-heading"><h2>Test gateway reconciliation</h2>
+        <div className="card-heading"><h2>Payment status overview</h2>
           <Link className="outline-button" href="/admin/payments/exceptions">Payment exceptions</Link>
         </div>
         <p className="muted">Checkout · {titleCase(gateway.checkout_provider)} · Payouts · {titleCase(gateway.payout_provider)}</p>
         <dl className="booking-facts">
-          <div><dt>Awaiting captures</dt><dd>{gateway.waiting_captures}</dd></div>
+          <div><dt>Awaiting confirmation</dt><dd>{gateway.waiting_captures}</dd></div>
           <div><dt>Pending refunds</dt><dd>{gateway.pending_refunds}</dd></div>
           <div><dt>Failed refunds</dt><dd>{gateway.failed_refunds}</dd></div>
           <div><dt>Pending payouts</dt><dd>{gateway.pending_payouts}</dd></div>
         </dl>
-        <details className="edit-panel"><summary>Recent gateway events ({gateway.events.length})</summary>
+        <details className="edit-panel"><summary>Recent payment activity ({gateway.events.length})</summary>
           {gateway.events.length ? <ul className="activity-list">{gateway.events.map((event, index) => <li key={`${event.received_at}-${index}`}>
             <div className="card-heading"><strong>{titleCase(event.event_type.replaceAll(".", "_"))}</strong><Status status={event.outcome} /></div>
             <p className="muted">{titleCase(event.provider)} · {istDate(event.received_at)} {istTime(event.received_at)} IST</p>
             {event.entity_reference && <p className="booking-code">{event.entity_reference}</p>}
-          </li>)}</ul> : <p className="muted">Gateway events will appear here after the next test checkout.</p>}
+          </li>)}</ul> : <p className="muted">Payment activity will appear here.</p>}
         </details>
       </section>
       <PaymentLedger {...ledger} filters={filters} admin />

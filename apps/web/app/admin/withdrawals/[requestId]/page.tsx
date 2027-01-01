@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { searchValue, type HistorySearch } from "@/app/booking-history-filters";
@@ -45,9 +46,9 @@ export default async function WithdrawalReviewPage({ params, searchParams }: {
         <div className="tinted-panel"><dt>Payout destination at request</dt><dd>{titleCase(row.payout_destination)}</dd></div>
       </dl>
       {row.payout_reference && <p className="booking-code">{row.payout_reference}</p>}
-      {row.payout_status && <p>Gateway status · {titleCase(row.payout_status)}{row.payout_provider && ` · ${titleCase(row.payout_provider)}`}</p>}
+      {row.payout_status && <p>Payout status · {titleCase(row.payout_status)}{row.payout_provider && ` · ${titleCase(row.payout_provider)}`}</p>}
       {row.decided_at && <p>Reviewed {istDate(row.decided_at)} · {istTime(row.decided_at)} IST{detail.reviewer_name && ` · ${detail.reviewer_name}`}</p>}
-      {row.reason && <p>{row.reason}</p>}
+      {row.reason && <p>{displayCopy(row.reason)}</p>}
       {row.status === "requested" && !row.payout_status && <WorkflowForm action={adminTool}>
         <input type="hidden" name="action" value="withdrawal" />
         <input type="hidden" name="id" value={row.id} />
@@ -55,7 +56,7 @@ export default async function WithdrawalReviewPage({ params, searchParams }: {
           <textarea className="field" name="reason" maxLength={600} rows={3} required />
         </label>
         <div className="inline-form">
-          <button className="green-button" name="decision" value="paid">Approve test payout</button>
+          <button className="green-button" name="decision" value="paid">Approve payout</button>
           <button className="outline-button danger-button" name="decision" value="rejected">Reject request</button>
         </div>
       </WorkflowForm>}

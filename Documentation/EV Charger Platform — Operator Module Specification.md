@@ -1,5 +1,7 @@
 # EV Charger Platform — Operator Module Specification
 
+**Updated onboarding requirement.** Companies upload synthetic business registration and authorized signatory ID; private hosts upload synthetic identity proof and property permission. The operator dashboard shows missing credentials, automatic verification progress and manual-review findings. New listing submissions require the two consented credentials and may be automatically published when their AI and listing checks pass. Station and charger evidence remains optional and is checked for duplicates. This workflow supersedes the earlier manual-only approval description below.
+
 30 October 2026 · Version 1.0 · Companion to the User Module Specification
 
 ## 1. Overview and scope

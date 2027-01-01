@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import type { Schema } from "@/lib/contracts";
@@ -82,7 +83,7 @@ export function PaymentLedger({ records, filters, filterError, admin = false }: 
           {admin && record.refund_reference && <p className="booking-code">{record.refund_reference}</p>}
           {record.refunded_at && <small>{istDate(record.refunded_at)}</small>}
           {record.escrow_status === "released" && record.settled_at && <small>{istDate(record.settled_at)}</small>}
-          {record.cancellation_reason && <div><p>{record.cancellation_reason}</p>
+          {record.cancellation_reason && <div><p>{displayCopy(record.cancellation_reason)}</p>
             {record.cancelled_at && <small>Cancelled {istDate(record.cancelled_at)} · {istTime(record.cancelled_at)} IST
               {record.cancelled_by_role && ` · ${titleCase(record.cancelled_by_role)}`}</small>}
           </div>}</td>
