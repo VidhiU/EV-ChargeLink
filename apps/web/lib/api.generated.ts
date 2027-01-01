@@ -432,6 +432,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/reviews/{target}/{revision_id}/document-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Document Review Results */
+        get: operations["document_review_results_api_v1_admin_reviews__target___revision_id__document_ai_get"];
+        put?: never;
+        /** Run Document Review */
+        post: operations["run_document_review_api_v1_admin_reviews__target___revision_id__document_ai_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/driver/stations": {
         parameters: {
             query?: never;
@@ -2889,6 +2907,53 @@ export interface components {
              */
             payout_destination: "demo_wallet" | "demo_bank";
         };
+        /** DocumentFieldCheck */
+        DocumentFieldCheck: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "business_name" | "contact_name" | "station_address";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "match" | "possible_mismatch" | "not_found" | "uncertain" | "not_submitted";
+        };
+        /** DocumentObservation */
+        DocumentObservation: {
+            /** Detected Type */
+            detected_type: ("business_registration" | "signatory_id") | ("identity_proof" | "property_permission" | "utility_bill") | ("setup_photo" | "installation_photo") | ("charger_datasheet" | "charger_photo") | "legacy_sample" | ("other" | "unclear");
+            /**
+             * Readability
+             * @enum {string}
+             */
+            readability: "clear" | "partial" | "poor";
+            /**
+             * Visual Review
+             * @enum {string}
+             */
+            visual_review: "no_obvious_issues" | "possible_anomaly" | "uncertain";
+            /**
+             * Expiry
+             * @enum {string}
+             */
+            expiry: "appears_expired" | "appears_current" | "not_readable_or_applicable";
+            /**
+             * Method
+             * @default vision
+             * @enum {string}
+             */
+            method: "vision" | "ocr_only" | "ocr_and_text_model";
+            /** Pdf Pages */
+            pdf_pages?: number | null;
+            /** Pdf Pages With Text */
+            pdf_pages_with_text?: number | null;
+            /** Field Checks */
+            field_checks?: components["schemas"]["DocumentFieldCheck"][];
+            /** Identifier Checks */
+            identifier_checks?: components["schemas"]["IdentifierCheck"][];
+        };
         /** DocumentPolicy */
         DocumentPolicy: {
             /** Allowed Documents */
@@ -2899,6 +2964,66 @@ export interface components {
             station_documents?: ("setup_photo" | "installation_photo")[];
             /** Charger Documents */
             charger_documents?: ("charger_datasheet" | "charger_photo")[];
+        };
+        /** DocumentReview */
+        DocumentReview: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "profile" | "listing";
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Model */
+            model: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "completed" | "failed";
+            observation: components["schemas"]["DocumentObservation"] | null;
+            /** Failure */
+            failure: ("pdf_error" | "ocr_error" | "timeout" | "rate_limit" | "provider_error" | "invalid_result") | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Completed At */
+            completed_at: string | null;
+            /** Retryable */
+            readonly retryable: boolean;
+        };
+        /** DocumentReviewInput */
+        DocumentReviewInput: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "profile" | "listing";
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Synthetic Confirmed */
+            synthetic_confirmed: boolean;
+        };
+        /** DocumentReviewPage */
+        DocumentReviewPage: {
+            /**
+             * Availability
+             * @enum {string}
+             */
+            availability: "ready" | "disabled" | "unavailable";
+            /** Reviews */
+            reviews: components["schemas"]["DocumentReview"][];
+            submitted_details?: components["schemas"]["SubmittedDetails"] | null;
+            /** Identifier Comparisons */
+            identifier_comparisons?: components["schemas"]["IdentifierComparison"][];
         };
         /** DraftCharger */
         DraftCharger: {
@@ -3501,6 +3626,29 @@ export interface components {
             opens_at: string;
             /** Closes At */
             closes_at: string | null;
+        };
+        /** IdentifierCheck */
+        IdentifierCheck: {
+            /** Kind */
+            kind?: ("cin" | "gstin" | "udyam" | "pan" | "aadhaar") | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "format_ok" | "invalid_format" | "missing" | "masked" | "uncertain";
+        };
+        /** IdentifierComparison */
+        IdentifierComparison: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cin" | "gstin" | "udyam" | "pan" | "aadhaar";
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "match" | "possible_mismatch";
         };
         /** Identity */
         Identity: {
@@ -4533,6 +4681,15 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** SubmittedDetails */
+        SubmittedDetails: {
+            /** Business Name */
+            business_name: string | null;
+            /** Contact Name */
+            contact_name: string | null;
+            /** Station Address */
+            station_address: string | null;
         };
         /** TechnicalCheck */
         TechnicalCheck: {
@@ -5677,6 +5834,74 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    document_review_results_api_v1_admin_reviews__target___revision_id__document_ai_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target: "station" | "charger";
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentReviewPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_document_review_api_v1_admin_reviews__target___revision_id__document_ai_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target: "station" | "charger";
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentReviewInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentReview"];
+                };
             };
             /** @description Validation Error */
             422: {

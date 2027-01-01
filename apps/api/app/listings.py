@@ -335,7 +335,7 @@ def create_station_records(db: Connection, operator_id: UUID, payload: SetupInpu
     chargers = insert_chargers(db, station, payload.charger_items())
     revisions: list[tuple[TARGET, UUID]] = [("station", revision)]
     revisions.extend(("charger", rev) for _, rev in chargers)
-    capture_verifications(db, operator_id, revisions, gallery_review_required=gallery_requires_review(db, revision))
+    capture_verifications(db, operator_id, station, revisions, gallery_review_required=gallery_requires_review(db, revision))
     notify_admins(db, f"listing:new:{station}", "A new station and its chargers need review.", "/admin/reviews")
     return station
 
@@ -353,7 +353,7 @@ def submit_station_revision(db: Connection, operator_id: UUID, station_id: UUID,
     if base_revision_id is not None and latest_revision_id(db, "station", station_id) != base_revision_id:
         raise HTTPException(409, "The station has a newer revision. Start a new draft from the current station before submitting.")
     revision = insert_station_revision(db, station_id, payload, next_submission_state(db, "station", station_id))
-    capture_verifications(db, operator_id, [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
+    capture_verifications(db, operator_id, station_id, [("station", revision)], gallery_review_required=gallery_requires_review(db, revision))
     notify_admins(db, f"listing:station:{uuid4()}", "A station revision needs review.", "/admin/reviews")
     return revision
 
@@ -368,7 +368,7 @@ def revise_station(station_id: UUID, payload: StationInput, operator: Operator, 
 def submit_new_chargers(db: Connection, operator_id: UUID, station_id: UUID, chargers: list[ChargerInput]) -> list[UUID]:
     owned_station(db, operator_id, station_id, lock=True)
     created = insert_chargers(db, station_id, chargers)
-    capture_verifications(db, operator_id, [("charger", revision) for _, revision in created])
+    capture_verifications(db, operator_id, station_id, [("charger", revision) for _, revision in created])
     message = "A new charger needs review." if len(created) == 1 else f"{len(created)} new chargers need review."
     notify_admins(db, f"listing:new:{created[0][0]}", message, "/admin/reviews")
     return [charger_id for charger_id, _ in created]
@@ -394,7 +394,7 @@ def submit_charger_revision(db: Connection, operator_id: UUID, station_id: UUID,
     if base_revision_id is not None and latest_revision_id(db, "charger", charger_id) != base_revision_id:
         raise HTTPException(409, "The charger has a newer revision. Start a new draft from the current charger before submitting.")
     revision = insert_charger_revision(db, charger_id, payload, next_submission_state(db, "charger", charger_id))
-    capture_verifications(db, operator_id, [("charger", revision)])
+    capture_verifications(db, operator_id, station_id, [("charger", revision)])
     notify_admins(db, f"listing:charger:{uuid4()}", "A charger revision needs review.", "/admin/reviews")
     return revision
 

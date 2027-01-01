@@ -170,9 +170,15 @@ def download_operator_document(document_id: UUID, account: CurrentAccount, db: D
     return private_download(document)
 
 
-def capture_verifications(db: Connection, operator_id: UUID, revisions: list[tuple[Target, UUID]], *,
+def capture_verifications(db: Connection, operator_id: UUID, station_id: UUID, revisions: list[tuple[Target, UUID]], *,
                           gallery_review_required: bool = False) -> None:
-    profile = db.execute("SELECT operator_type FROM operator_profiles WHERE account_id = %s FOR SHARE", (operator_id,)).fetchone()
+    account = db.execute("SELECT display_name FROM accounts WHERE id = %s FOR SHARE", (operator_id,)).fetchone()
+    profile = db.execute("SELECT operator_type, name FROM operator_profiles WHERE account_id = %s FOR SHARE", (operator_id,)).fetchone()
+    station_revision = next((revision_id for target, revision_id in revisions if target == "station"), None)
+    station = db.execute("""
+        SELECT address FROM station_revisions WHERE station_id = %s AND (%s::uuid IS NULL OR id = %s)
+        ORDER BY is_published DESC, created_at DESC, id DESC LIMIT 1
+    """, (station_id, station_revision, station_revision)).fetchone()
     rules = db.execute("SELECT * FROM verification_settings WHERE id FOR SHARE").fetchone()
     policy = document_policy(profile["operator_type"], rules)
     prior = db.execute("""
@@ -188,10 +194,11 @@ def capture_verifications(db: Connection, operator_id: UUID, revisions: list[tup
             snapshot["gallery_review_required"] = True
         verification = uuid4()
         db.execute("""
-            INSERT INTO listing_verifications (id, station_revision_id, charger_revision_id, rules_snapshot, model_version)
-            VALUES (%s,%s,%s,%s,'synthetic-fixture-v2+listing-rules-v1')
+            INSERT INTO listing_verifications (id, station_revision_id, charger_revision_id, rules_snapshot, model_version,
+                                               submitted_business_name, submitted_contact_name, submitted_station_address)
+            VALUES (%s,%s,%s,%s,'synthetic-fixture-v2+listing-rules-v1',%s,%s,%s)
         """, (verification, revision_id if target == "station" else None, revision_id if target == "charger" else None,
-              Jsonb(snapshot)))
+              Jsonb(snapshot), profile["name"], account["display_name"], station["address"] if station else None))
         db.execute("""
             INSERT INTO verification_operator_documents (verification_id, document_id)
             SELECT %s, id FROM operator_documents WHERE operator_id = %s AND is_current
