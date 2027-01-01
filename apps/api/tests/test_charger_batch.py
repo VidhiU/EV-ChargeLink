@@ -96,6 +96,7 @@ class ChargerBatchTests(unittest.TestCase):
             try:
                 parts = urlsplit(original)
                 with patch.dict(os.environ, {"DATABASE_URL": urlunsplit(parts._replace(path=f"/{database}")),
+                                             "OPERATOR_DOCUMENT_VERIFICATION": "fixture",
                                              "JWT_SECRET": secrets.token_hex(32)}):
                     migrate()
                     seed()

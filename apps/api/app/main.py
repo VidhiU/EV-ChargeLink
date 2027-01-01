@@ -85,7 +85,10 @@ def operator_stations(operator: Operator, db: Db) -> list[StationSummary]:
         SELECT s.id, r.id AS revision_id, r.name, r.address, r.station_type, r.public_area, r.latitude, r.longitude, r.facilities,
                r.approval_status, s.availability_status,
                (SELECT d.reason FROM approval_decisions d WHERE d.station_revision_id = r.id
-                ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS approval_reason
+                ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS approval_reason,
+               (SELECT d.actor_type FROM approval_decisions d WHERE d.station_revision_id = r.id
+                ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS approval_actor,
+               (SELECT v.outcome FROM listing_verifications v WHERE v.station_revision_id=r.id) AS verification_outcome
         FROM stations s JOIN LATERAL (
             SELECT * FROM station_revisions WHERE station_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1
         ) r ON true

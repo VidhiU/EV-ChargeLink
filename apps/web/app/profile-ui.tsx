@@ -59,7 +59,7 @@ export function EmailVerification({ security }: { security: Security }) {
   return <div className="profile-auth-method">
     <div><strong>Registered email</strong><p className="muted">{security.email}</p>
       {security.email_verified_at ? <span className="badge green">Verified {istDate(security.email_verified_at)}</span> :
-        <span className="badge subtle">{security.can_change_password ? "Email unverified" : "Shared demo email"}</span>}
+        <span className="badge subtle">{security.can_change_password ? "Email unverified" : "Shared account email"}</span>}
       {security.can_change_password && !security.email_verified_at && !security.email_verification_available &&
         <p className="muted">Email delivery is unavailable.</p>}
     </div>
@@ -94,10 +94,10 @@ export function PasswordSecurity({ security, operator = false }: { security: Sec
           <p className="muted">Use at least 12 characters. Changing your password signs out your other sessions.</p>
           <button className="green-button" type="submit">Update password</button>
         </WorkflowForm>
-      </details> : <span className="badge subtle">Shared demo password</span>}
+      </details> : <span className="badge subtle">Shared account password</span>}
     </div>
-    <div className="profile-auth-method"><div><strong>Authentication method</strong><p className="muted">Email and password. Access sessions expire after eight hours.</p></div>
-      <span className="badge green">JWT session</span></div>
+    <div className="profile-auth-method"><div><strong>Authentication method</strong><p className="muted">Email and password.</p></div>
+      <span className="badge green">Password sign-in</span></div>
     <EmailVerification security={security} />
     {operator && <ProfileSignOut label="Log Out of Operator Portal" />}
   </section>;

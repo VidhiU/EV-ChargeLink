@@ -22,7 +22,7 @@ export default async function PaymentExceptionsPage({ searchParams }: { searchPa
   }
   return <OperationsPage account={account} active="/admin/payments" title="Payment exceptions">
     <Link className="breadcrumb" href="/admin/payments">← Payments &amp; escrow</Link>
-    <p className="muted">Review failed test refunds and payouts still queued or processing after 15 minutes or three failed checks.</p>
+    <p className="muted">Review pending or unsuccessful refunds and payouts.</p>
     <form action={path} className="surface roomy history-filters" aria-label="Filter payment exceptions">
       <div className="history-filter-fields">
         <label className="field-label">Case type

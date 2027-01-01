@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { api, ApiError, requireWorkspace } from "@/lib/api";
@@ -72,7 +73,7 @@ export default async function AccountDetailsPage({ params, searchParams }: {
         <div><dt>Account</dt><dd><Status status={details.account_status} /></dd></div>
         <div><dt>Listing verification</dt><dd>{details.verification_status ? listingStates[details.verification_status] : "—"}</dd></div>
         <div><dt>Stations</dt><dd>{details.station_count}</dd></div>
-        <div><dt>Demo payout destination</dt><dd>{details.payout_destination ? titleCase(details.payout_destination) : "—"}</dd></div>
+        <div><dt>Payout destination</dt><dd>{details.payout_destination ? titleCase(details.payout_destination) : "—"}</dd></div>
       </dl>}
     </section>
     {details.role === "driver" ? <><section className="surface roomy"><h2>Vehicles</h2>
@@ -102,7 +103,7 @@ export default async function AccountDetailsPage({ params, searchParams }: {
       <ul className="activity-list">{history.payments.entries.map((entry) => <li key={`${entry.kind}-${entry.id}`}>
         <div className="card-heading"><strong>{entry.station_name}</strong><Status status={entry.kind === "payment" ? "paid" : entry.kind === "refund" ? entry.refund_status === "pending" ? "refund_pending" : entry.refund_status === "failed" ? "refund_failed" : "refunded" : "declined"} /></div>
         <p>{rupees(entry.amount_paise)} · {istDate(entry.occurred_at)} · {istTime(entry.occurred_at)} IST</p>
-        <p className="muted">Booking {entry.booking_id}</p>{(entry.gateway_reference || entry.payment_reference) && <p className="muted">Test reference {entry.gateway_reference || entry.payment_reference}</p>}
+        <p className="muted">Booking {entry.booking_id}</p>{(entry.gateway_reference || entry.payment_reference) && <p className="muted">Transaction reference {entry.gateway_reference || entry.payment_reference}</p>}
       </li>)}</ul>
       {(pages.payment_cursor || history.payments.older_cursor) && <nav className="inline-form" aria-label="User payment history pages">
         {pages.payment_cursor && <Link className="outline-button" href={pageLink("payment_cursor", undefined, "#user-payments")}>Newest entries</Link>}
@@ -176,7 +177,7 @@ function StationCard({ station }: { station: AdminStation }) {
             <Status status={proof.outcome ?? "No result recorded"} /></div>
           <p className="muted">{proof.connector_type ? `${proof.connector_type} charger` : titleCase(proof.target)} submission · {istDate(proof.created_at)}</p>
           {proof.completed_at && <p>Checked {istDate(proof.completed_at)}{proof.confidence != null && ` · ${proof.confidence}% confidence`}</p>}
-          {Boolean(proof.findings?.length) && <ul className="activity-list">{proof.findings?.map((finding, index) => <li key={index}>{finding}</li>)}</ul>}
+          {Boolean(proof.findings?.length) && <ul className="activity-list">{proof.findings?.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}</ul>}
           <a className="outline-button" href={`/api/proofs/${proof.id}`}>Download evidence</a>
         </li>)}</ul>
       </details>}

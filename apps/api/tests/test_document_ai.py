@@ -76,6 +76,7 @@ class DocumentAITests(unittest.TestCase):
             manager.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
             try:
                 with patch.dict(os.environ, {"DATABASE_URL": urlunsplit(urlsplit(original)._replace(path=f"/{database}")),
+                                             "OPERATOR_DOCUMENT_VERIFICATION": "fixture",
                                              "JWT_SECRET": secrets.token_hex(32), "NVIDIA_API_KEY": ""}):
                     migrate()
                     seed()

@@ -13,7 +13,7 @@ export function CancelBooking({ bookingId }: { bookingId: string }) {
         <option value="other">Other</option>
       </select></label>
       <label className="field-label">Reason<input className="field" name="reason" maxLength={600} required /></label>
-      <button className="outline-button danger-button">Cancel and issue test refund</button>
+      <button className="outline-button danger-button">Cancel and issue refund</button>
     </WorkflowForm>
   </details>;
 }

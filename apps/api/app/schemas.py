@@ -112,6 +112,8 @@ class StationSummary(BaseModel):
     longitude: Decimal
     facilities: list[str]
     approval_reason: str | None = None
+    approval_actor: str | None = None
+    verification_outcome: str | None = None
     photos: list[GalleryPhoto] = Field(default_factory=list)
     chargers: list[ChargerSummary]
     retired_chargers: list[ChargerSummary] = Field(default_factory=list)

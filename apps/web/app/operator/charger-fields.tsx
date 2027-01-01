@@ -19,10 +19,10 @@ export function ChargerFields({ charger, draft, offerProof, prefix = "" }: {
         <label className="field-label">Hourly Rate (₹)<input className="field" name={`${prefix}price`} type="number" step=".01" min=".01" defaultValue={price} required /></label>
       </div>
       <ScheduleFields schedule={values?.schedule} prefix={prefix} />
-      {offerProof && <fieldset className="form-fields"><legend className="field-label">Charger verification documents</legend>
-        <SampleDocumentField title="Charger specification or datasheet (sample)" documentType="charger_datasheet" prefix={prefix} saved={draft?.documents} />
-        <SampleDocumentField title="Charger and connector photo (sample)" documentType="charger_photo" prefix={prefix} saved={draft?.documents} />
-        <p className="muted">Both samples are needed for automatic demo verification.</p>
+      {offerProof && <fieldset className="form-fields"><legend className="field-label">Charger evidence (optional)</legend>
+        <SampleDocumentField title="Charger specification or datasheet" documentType="charger_datasheet" prefix={prefix} saved={draft?.documents} />
+        <SampleDocumentField title="Charger and connector photo" documentType="charger_photo" prefix={prefix} saved={draft?.documents} />
+        <p className="muted">Submitted evidence is automatically checked for duplicates.</p>
       </fieldset>}
     </>
   );

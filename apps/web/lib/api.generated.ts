@@ -3685,6 +3685,12 @@ export interface components {
             submitted_at: string;
             /** Verification Outcome */
             verification_outcome: string | null;
+            /** Verification Mode */
+            verification_mode?: string | null;
+            /** Checks */
+            checks?: components["schemas"]["EvidenceCheck"][];
+            /** Technical Checks */
+            technical_checks?: components["schemas"]["TechnicalCheck"][];
             /** Findings */
             findings?: string[];
             /** Documents */
@@ -3912,12 +3918,33 @@ export interface components {
             verification_outcome: string | null;
             /** Checked At */
             checked_at: string | null;
+            /** Ai Status */
+            ai_status?: string | null;
+            /** Ai Findings */
+            ai_findings?: string[];
+        };
+        /** OperatorDocumentUpload */
+        OperatorDocumentUpload: {
+            /** Filename */
+            filename: string;
+            /** Base64 */
+            base64: string;
+            /**
+             * Synthetic Confirmed
+             * @default false
+             */
+            synthetic_confirmed: boolean;
         };
         /** OperatorDocuments */
         OperatorDocuments: {
             policy: components["schemas"]["DocumentPolicy"];
             /** Documents */
             documents: components["schemas"]["OperatorDocumentRecord"][];
+            /**
+             * Automatic Verification
+             * @default true
+             */
+            automatic_verification: boolean;
         };
         /** OperatorProfile */
         OperatorProfile: {
@@ -4421,6 +4448,8 @@ export interface components {
             proof: components["schemas"]["ProofSummary"] | null;
             /** Verification Outcome */
             verification_outcome?: string | null;
+            /** Verification Mode */
+            verification_mode?: string | null;
             /** Confidence */
             confidence?: number | null;
             /** Findings */
@@ -4667,6 +4696,10 @@ export interface components {
             facilities: string[];
             /** Approval Reason */
             approval_reason?: string | null;
+            /** Approval Actor */
+            approval_actor?: string | null;
+            /** Verification Outcome */
+            verification_outcome?: string | null;
             /** Photos */
             photos?: components["schemas"]["GalleryPhoto"][];
             /** Chargers */
@@ -8131,7 +8164,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SampleProof"];
+                "application/json": components["schemas"]["OperatorDocumentUpload"];
             };
         };
         responses: {

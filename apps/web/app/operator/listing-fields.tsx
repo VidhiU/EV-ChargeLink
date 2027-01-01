@@ -30,10 +30,10 @@ export function StationFields({ station, draft, offerProof, basePhotos, removedP
         </div>
       </fieldset>
       <GalleryFields photos={basePhotos ?? station?.photos} draftPhotos={draft?.photos} removedSlots={removedPhotoSlots} />
-      {offerProof && <fieldset className="form-fields"><legend className="field-label">Station verification documents</legend>
-        <SampleDocumentField title="Charging setup photo (sample)" documentType="setup_photo" saved={draft?.documents} />
-        <SampleDocumentField title="Installation photo (sample)" documentType="installation_photo" saved={draft?.documents} />
-        <p className="muted">Both samples are needed for automatic demo verification.</p>
+      {offerProof && <fieldset className="form-fields"><legend className="field-label">Station evidence (optional)</legend>
+        <SampleDocumentField title="Charging setup photo" documentType="setup_photo" saved={draft?.documents} />
+        <SampleDocumentField title="Installation photo" documentType="installation_photo" saved={draft?.documents} />
+        <p className="muted">These photos are checked automatically for duplicate evidence.</p>
       </fieldset>}
     </>
   );

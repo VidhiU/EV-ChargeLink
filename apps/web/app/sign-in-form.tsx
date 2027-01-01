@@ -27,8 +27,8 @@ export function SignInForm({ role, demo }: { role: Role; demo: boolean }) {
         {pending ? "Signing in…" : "Sign in"}
       </button>
     </form>
-    {demo && <aside className="demo-sign-in" aria-label="Demo login credentials">
-      <strong>Try a demo account</strong>
+    {demo && <aside className="demo-sign-in" aria-label="Quick access account">
+      <strong>Quick sign-in</strong>
       <p className="field-hint">Email is <code>{role}@chargelink.test</code><br />Password is <code>{role}-demo-only</code></p>
     </aside>}
   </>;

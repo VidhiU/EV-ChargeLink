@@ -9,7 +9,7 @@ from psycopg.errors import UniqueViolation
 from app.auth import Admin, CurrentAccount, Driver, Operator
 from app.bookings import BOOKING_DETAILS, PUBLIC_CATALOG, DriverBookingPage, DriverHistoryFilters, driver_history_page
 from app.database import Connection, Db
-from app.evidence import operator_documents
+from app.evidence import operator_documents, queue_current_operator_reviews
 from app.listings import Name, VehicleInput, owned_station
 from app.operations import ComplaintHistoryFilters, ComplaintRecord, complaint_records
 from app.schemas import OperatorProfile, PayoutDestination, Phone, VehicleSummary
@@ -136,6 +136,7 @@ def update_operator_profile(payload: OperatorProfileInput, operator: Operator, d
     """, (payload.company, payload.payout_destination, operator["id"])).fetchone()
     if profile is None:
         raise HTTPException(404, "Operator profile not found.")
+    queue_current_operator_reviews(db, operator["id"])
     db.commit()
 
 

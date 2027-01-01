@@ -37,12 +37,12 @@ export function RazorpayCheckout({ bookingId, amount }: { bookingId: string; amo
       const checkout = result.checkout;
       const Razorpay = (window as Window & { Razorpay?: new (options: RazorpayOptions) => RazorpayCheckoutInstance }).Razorpay;
       if (!checkout?.order_id || !checkout.public_key || !Razorpay) {
-        setError(result.error || "The test checkout is unavailable. Try again.");
+        setError(result.error || "Checkout is unavailable. Try again.");
         setPending(false);
         return;
       }
       const instance = new Razorpay({ key: checkout.public_key, order_id: checkout.order_id,
-        amount: checkout.amount_paise, currency: checkout.currency, name: "ChargeLink", description: "EV charging reservation (test mode)",
+        amount: checkout.amount_paise, currency: checkout.currency, name: "ChargeLink", description: "EV charging reservation",
         theme: { color: "#075d50" }, modal: { ondismiss: () => { setPending(false); router.refresh(); } },
         handler: async (payment) => {
           try {
@@ -52,29 +52,28 @@ export function RazorpayCheckout({ bookingId, amount }: { bookingId: string; amo
             else setWaiting(true);
           } catch {
             setWaiting(true);
-            setError("Waiting for the server to reconcile your test payment.");
+            setError("Waiting for payment confirmation.");
           } finally {
             setPending(false);
             router.refresh();
           }
         },
       });
-      instance.on("payment.failed", () => { setError("Test payment declined. Retry before the hold expires."); setPending(false); router.refresh(); });
+      instance.on("payment.failed", () => { setError("Payment declined. Retry before the hold expires."); setPending(false); router.refresh(); });
       instance.open();
     } catch {
-      setError("The test checkout is temporarily unavailable.");
+      setError("Checkout is temporarily unavailable.");
       setPending(false);
     }
   }
 
   return <div className="stack-list">
     <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="afterInteractive" onReady={() => setReady(true)}
-      onError={() => setError("Could not load the Razorpay test checkout.")} />
-    <p className="muted">Razorpay Test Mode · No real money will be charged.</p>
+      onError={() => setError("Could not load the payment checkout.")} />
     {error && <p className="form-error" role="alert">{error}</p>}
-    {waiting ? <><p className="muted" role="status">Waiting for verified payment capture.</p><RefreshPaymentStatus /></> :
+    {waiting ? <><p className="muted" role="status">Waiting for payment confirmation.</p><RefreshPaymentStatus /></> :
       <button className="green-button" type="button" disabled={!ready || pending} onClick={openCheckout}>
-        {pending ? "Opening checkout…" : `Pay ${rupees(amount)} in test mode`}
+        {pending ? "Opening checkout…" : `Pay ${rupees(amount)}`}
       </button>}
   </div>;
 }

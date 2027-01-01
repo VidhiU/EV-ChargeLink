@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EvidenceDocuments, TechnicalChecks } from "@/app/evidence-ui";
@@ -53,10 +54,10 @@ export default async function ReviewAppealPage({ params }: { params: Promise<{ a
       </dl>
       {appeal.verification_outcome && <div className="tinted-panel stack-list">
         <div className="card-heading"><strong>Original verification</strong><Status status={appeal.verification_outcome} /></div>
-        <p className="muted">{appeal.model_version}{appeal.confidence != null && ` · Confidence ${appeal.confidence}%`}
-          {appeal.risk && ` · ${titleCase(appeal.risk)} risk`}</p>
+        <p className="muted">{appeal.confidence != null && `Confidence ${appeal.confidence}% · `}
+          {appeal.risk && `${titleCase(appeal.risk)} risk`}</p>
         {appeal.findings.length > 0 && <ul className="activity-list">
-          {appeal.findings.map((finding, index) => <li key={index}>{finding}</li>)}
+          {appeal.findings.map((finding, index) => <li key={index}>{displayCopy(finding)}</li>)}
         </ul>}
       </div>}
       <TechnicalChecks checks={appeal.technical_checks} />

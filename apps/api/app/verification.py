@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.auth import Admin, Operator
 from app.bookings import IST
 from app.database import Connection, Db, Row
+from app.document_identifiers import compare_identity_evidence
 from app.evidence import COMPANY_DOCUMENTS, DOCUMENT_LABELS, HOST_DOCUMENTS, CompanyDocument, EvidenceCheck, HostDocument
 from app.events import audit, notify, notify_admins
 from app.listing_checks import evaluate_technical_checks
@@ -77,7 +78,7 @@ def evaluate_fixture(proof: bytes | None) -> tuple[str, int | None, str, str]:
     return "manual", None, "medium", "This submission needs manual document review."
 
 
-def evaluate_evidence(db: Connection, item: Row) -> tuple[list[EvidenceCheck], bool]:
+def evaluate_evidence(db: Connection, item: Row, profile_reviews: dict | None = None) -> tuple[list[EvidenceCheck], bool]:
     files = db.execute("""
         SELECT id, document_type, content, 'listing' AS source FROM submission_proofs
         WHERE station_revision_id = %s OR charger_revision_id = %s
@@ -98,11 +99,38 @@ def evaluate_evidence(db: Connection, item: Row) -> tuple[list[EvidenceCheck], b
             UNION
             SELECT sha256(content) FROM operator_documents WHERE operator_id <> %s AND sha256(content) = ANY(%s)
         """, (item["operator_id"], hashes, item["operator_id"], hashes))}
+    # Reused photographs also need review across different listings owned by the
+    # same operator. A revision of the same station or charger may reuse its evidence.
+    if profile_reviews is not None:
+        repeated_photos = {row["content_hash"] for row in db.execute("""
+            SELECT DISTINCT sha256(p.content) AS content_hash FROM submission_proofs p
+            JOIN submission_proofs other ON sha256(other.content)=sha256(p.content) AND other.id<>p.id
+            LEFT JOIN station_revisions sr ON sr.id=p.station_revision_id
+            LEFT JOIN station_revisions sr2 ON sr2.id=other.station_revision_id
+            LEFT JOIN charger_revisions cr ON cr.id=p.charger_revision_id
+            LEFT JOIN charger_revisions cr2 ON cr2.id=other.charger_revision_id
+            WHERE (p.station_revision_id=%s OR p.charger_revision_id=%s)
+              AND p.document_type IN ('setup_photo','installation_photo','charger_photo')
+              AND other.document_type IN ('setup_photo','installation_photo','charger_photo')
+              AND (sr.station_id IS DISTINCT FROM sr2.station_id OR cr.charger_id IS DISTINCT FROM cr2.charger_id)
+        """, (item["revision_id"], item["revision_id"])).fetchall()}
+        duplicates.update(repeated_photos)
     checks = []
     for file, digest in zip(files, hashes):
-        outcome, confidence, risk, explanation = evaluate_fixture(file["content"])
+        if profile_reviews is None:
+            outcome, confidence, risk, explanation = evaluate_fixture(file["content"])
+        else:
+            review = profile_reviews.get(file["id"])
+            if review:
+                outcome, confidence = review["status"], None
+                risk = "low" if outcome == "pass" else "medium"
+                explanation = " ".join(review["findings"])
+            elif file["document_type"] in (item["rules_snapshot"] or {}).get("required_documents", []):
+                outcome, confidence, risk, explanation = "manual", None, "medium", "Operator AI verification is missing."
+            else:
+                outcome, confidence, risk, explanation = "pass", None, "low", "No exact duplicate detected. AI document review is not required for this evidence."
         if digest in duplicates:
-            outcome, confidence, risk, explanation = "duplicate", None, "high", "A matching proof belongs to another operator. Manual review is required."
+            outcome, confidence, risk, explanation = "duplicate", None, "high", "A matching proof was uploaded for another operator or listing. Manual review is required." if profile_reviews is not None else "A matching proof belongs to another operator. Manual review is required."
         checks.append(EvidenceCheck(document_id=file["id"], document_type=file["document_type"], source=file["source"],
                                     outcome=outcome, confidence=confidence, risk=risk, explanation=explanation))
     required = (item["rules_snapshot"] or {}).get("required_documents", [])
@@ -132,13 +160,43 @@ def summarize_checks(checks: list[EvidenceCheck]) -> tuple[str, int | None, str,
 
 def run_verification(db: Connection) -> None:
     item = db.execute(VERIFICATION_SOURCE + """
-        WHERE v.outcome = 'pending' ORDER BY v.created_at LIMIT 1 FOR UPDATE OF v SKIP LOCKED
+        WHERE v.outcome = 'pending' AND NOT EXISTS (
+            SELECT 1 FROM verification_operator_ai_reviews m JOIN operator_ai_reviews r ON r.id=m.review_id
+            WHERE m.verification_id=v.id AND r.status IN ('queued','running'))
+        ORDER BY v.created_at LIMIT 1 FOR UPDATE OF v SKIP LOCKED
     """).fetchone()
     if not item:
         return
     rules = item["rules_snapshot"] or db.execute("SELECT * FROM verification_settings WHERE id").fetchone()
-    checks, duplicate = evaluate_evidence(db, item)
-    outcome, confidence, risk, note = summarize_checks(checks)
+    automatic = rules.get("verification_mode") == "operator_ai"
+    profile_reviews = {row["document_id"]: row for row in db.execute("""
+        SELECT r.document_id, r.status, r.findings, r.identifier_fingerprints, d.document_type
+        FROM verification_operator_ai_reviews m JOIN operator_ai_reviews r ON r.id=m.review_id
+        JOIN operator_documents d ON d.id=r.document_id WHERE m.verification_id=%s
+    """, (item["id"],)).fetchall()} if automatic else None
+    if profile_reviews:
+        private = {row["document_type"]: row for row in profile_reviews.values() if row["status"] == "pass"}
+        identity, permission = private.get("identity_proof"), private.get("property_permission")
+        if identity and permission:
+            subject_ids = identity["identifier_fingerprints"]
+            property_ids = permission["identifier_fingerprints"]
+            comparisons = compare_identity_evidence(subject_ids.get("values", {}), property_ids.get("values", {}))
+            if any(check.outcome == "possible_mismatch" for check in comparisons) or (comparisons and subject_ids.get("key") != property_ids.get("key")):
+                for review in (identity, permission):
+                    review["status"] = "manual"
+                    review["findings"].append("Identity and property documents contain inconsistent or unverifiable identifiers.")
+    checks, duplicate = evaluate_evidence(db, item, profile_reviews)
+    if automatic:
+        outcomes = {check.outcome for check in checks}
+        if "error" in outcomes:
+            outcome, risk, note = "error", "medium", "Operator AI verification could not complete. Sent for manual review."
+        elif outcomes == {"pass"}:
+            outcome, risk, note = "pass", "low", "The required operator documents passed AI verification."
+        else:
+            outcome, risk, note = "manual", "high" if duplicate else "medium", "Operator documents or duplicate evidence need manual review."
+        confidence = None
+    else:
+        outcome, confidence, risk, note = summarize_checks(checks)
     technical_checks = evaluate_technical_checks(db, item, rules.get("technical_policy"))
     technical_flags = [check for check in technical_checks if check.outcome == "manual"]
     if technical_flags:
@@ -151,18 +209,24 @@ def run_verification(db: Connection) -> None:
     prior_approvals = rules.get("prior_approval_count", item["prior_approvals"])
     batch_size = rules.get("batch_charger_count", 1)
     batch_limit = rules.get("max_auto_chargers", 1)
-    if rules.get("gallery_review_required"):
+    if not automatic and rules.get("gallery_review_required"):
         findings.append("Gallery photo changes require manual review of image content and location privacy.")
-    if prior_approvals < rules["prior_approvals"]:
+    if not automatic and prior_approvals < rules["prior_approvals"]:
         findings.append("This operator has not reached the minimum prior approvals.")
-    if batch_size > batch_limit:
+    if not automatic and batch_size > batch_limit:
         findings.append(f"This submission contains {batch_size} chargers, above the automatic decision limit of {batch_limit}. Manual review is required.")
-    eligible = (rules["auto_decisions"] and not duplicate and not technical_flags and not rules.get("gallery_review_required")
-                and prior_approvals >= rules["prior_approvals"]
-                and batch_size <= batch_limit
-                and item["approval_status"] in ("submitted", "resubmitted"))
+    eligible = (rules["auto_decisions"] and not duplicate and not technical_flags
+                and item["approval_status"] in ("submitted", "resubmitted")
+                and (automatic or (not rules.get("gallery_review_required")
+                    and prior_approvals >= rules["prior_approvals"] and batch_size <= batch_limit)))
     decision = None
-    if eligible and confidence is not None:
+    if automatic and eligible and outcome == "pass":
+        decision = "approve"
+        note = "Required operator documents passed AI verification and listing checks passed."
+        findings[0] = note
+    elif automatic and outcome == "pass" and not rules["auto_decisions"]:
+        findings.append("Automatic publication is disabled by the administrator. Sent for manual review.")
+    elif not automatic and eligible and confidence is not None:
         if outcome == "pass" and confidence >= rules["approve_threshold"]:
             decision = "approve"
         if outcome == "fail" and confidence <= rules["reject_threshold"]:

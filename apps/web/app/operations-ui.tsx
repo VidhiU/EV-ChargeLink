@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import Link from "next/link";
 import { istDate, istTime, titleCase } from "@/lib/booking-ui";
 import type { Identity, Role, Schema } from "@/lib/contracts";
@@ -81,8 +82,8 @@ export function AppealCards({ rows, admin }: { rows: Appeal[]; admin?: boolean }
   if (!rows.length) return <Empty>No listing appeals to show.</Empty>;
   return <ul className="stack-list">{rows.map((row) => <li className="surface roomy" key={row.id}>
     <div className="card-heading"><h2>{row.name}</h2><Status status={row.appeal_status ?? "rejected"} /></div>
-    <p>{row.reason}</p>{row.appeal_reason && <p>Appeal: {row.appeal_reason}</p>}
-    {row.decision_reason && <p>Decision: {row.decision_reason}</p>}
+    <p>{displayCopy(row.reason)}</p>{row.appeal_reason && <p>Appeal: {row.appeal_reason}</p>}
+    {row.decision_reason && <p>Decision: {displayCopy(row.decision_reason)}</p>}
     {admin && row.appeal_id && <Link className="outline-button" href={`/admin/reviews/appeals/${row.appeal_id}`}>
       {row.appeal_status === "requested" ? "Review appeal" : "View appeal"}
     </Link>}

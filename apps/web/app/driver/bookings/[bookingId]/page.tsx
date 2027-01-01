@@ -1,3 +1,4 @@
+import { displayCopy } from "@/lib/display-copy";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -94,27 +95,26 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
             </section>}
           </div>
           <section className="surface booking-pass">
-            <h2>{isHeld ? "Test checkout" : "Booking reference"}</h2>
+            <h2>{isHeld ? "Checkout" : "Booking reference"}</h2>
             <div className="roomy">
               <p className="booking-code">{booking.id}</p>
               <p className="price-line"><span>{booking.paid_at ? "Amount paid" : "Reservation total"}</span><strong>{rupees(booking.amount_paise)}</strong></p>
               {isHeld ? checkout?.awaiting_capture ? <div className="stack-list">
-                <p className="tinted-panel" role="status">Payment authorized. Waiting for gateway capture before confirming your booking.</p>
+                <p className="tinted-panel" role="status">Payment authorized. Waiting for confirmation.</p>
                 <RefreshPaymentStatus />
               </div> : checkout?.provider === "razorpay_test" ? <RazorpayCheckout bookingId={booking.id} amount={booking.amount_paise} />
                 : checkout?.provider === "local_test" ? <WorkflowForm action={testPayment}>
                   <input type="hidden" name="booking_id" value={booking.id} />
                   <input type="hidden" name="request_id" value={randomUUID()} />
-                  <p className="muted">Local signed test gateway · No real money is used.</p>
-                  <button className="green-button" name="result" value="success" type="submit">Confirm test payment</button>
-                  <button className="outline-button" name="result" value="decline" type="submit">Simulate decline</button>
-                  <button className="outline-button" name="result" value="delay" type="submit">Simulate delayed capture</button>
-                </WorkflowForm> : <p className="form-error">The test gateway is currently unavailable.</p> : <>
-                {booking.paid_at ? <p className="muted">Test payment captured · <time dateTime={booking.paid_at}>
+                  <button className="green-button" name="result" value="success" type="submit">Confirm payment</button>
+                  <button className="outline-button" name="result" value="decline" type="submit">Decline payment</button>
+                  <button className="outline-button" name="result" value="delay" type="submit">Pay with delayed confirmation</button>
+                </WorkflowForm> : <p className="form-error">Payment service is currently unavailable.</p> : <>
+                {booking.paid_at ? <p className="muted">Payment received · <time dateTime={booking.paid_at}>
                   {istDay(new Date(booking.paid_at))} · {istTime(booking.paid_at)} IST
                 </time></p> : <p className="muted">Payment was not completed.</p>}
                 {(booking.gateway_payment_reference || booking.payment_reference) && <div>
-                  <p>{booking.payment_provider === "razorpay_test" ? "Razorpay test payment" : "Test payment reference"}</p>
+                  <p>Payment reference</p>
                   <p className="booking-code">{booking.gateway_payment_reference || booking.payment_reference}</p>
                 </div>}
                 {booking.refund_paise != null && <section className="tinted-panel">
@@ -122,14 +122,14 @@ export default async function BookingDetails({ params }: { params: Promise<{ boo
                   {booking.refunded_at && <p><time dateTime={booking.refunded_at}>
                     {istDay(new Date(booking.refunded_at))} · {istTime(booking.refunded_at)} IST
                   </time></p>}
-                  {booking.refund_reason && <p>{booking.refund_reason}</p>}
+                  {booking.refund_reason && <p>{displayCopy(booking.refund_reason)}</p>}
                   {booking.gateway_refund_reference && <p className="booking-code">{booking.gateway_refund_reference}</p>}
                   {booking.refund_status === "pending" && <RefreshPaymentStatus />}
                 </section>}
               </>}
               {booking.extra_refunds?.map((refund) => <section className="tinted-panel" key={refund.payment_reference}>
                 <p className="price-line"><span>Extra payment refund · {titleCase(refund.status)}</span><strong>{rupees(refund.amount_paise)}</strong></p>
-                <p>{refund.reason}</p><p className="booking-code">{refund.refund_reference ?? refund.payment_reference}</p>
+                <p>{displayCopy(refund.reason)}</p><p className="booking-code">{refund.refund_reference ?? refund.payment_reference}</p>
                 {["queued", "processing"].includes(refund.status) && <RefreshPaymentStatus />}
               </section>)}
             </div>

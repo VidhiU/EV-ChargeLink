@@ -51,7 +51,7 @@ export async function ChargerAdditions({ stationId, draftId, token, offerProof }
           <input type="hidden" name="draft_version" value={draft.version} />
         </>}
         <ChargerBatchFields offerProof={offerProof} drafts={draft?.chargers} />
-        {offerProof && <p className="muted">Use synthetic files up to 2 MB each and 8 MB total.</p>}
+        {offerProof && <p className="muted">Maximum 2 MB per file and 8 MB per submission.</p>}
         <div className="inline-form">
           <button className="outline-button" type="submit" name="intent" value="draft" formNoValidate>Save charger draft</button>
           <button className="green-button" type="submit" name="intent" value="submit">Submit chargers for review</button>

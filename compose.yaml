@@ -87,6 +87,17 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  document-worker:
+    build: ./apps/api
+    environment:
+      <<: [*api-environment]
+      NVIDIA_API_KEY: "${CHARGELINK_NVIDIA_API_KEY:-}"
+      JWT_SECRET: "${CHARGELINK_JWT_SECRET:-}"
+    command: [python, -m, app.operator_document_ai]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   web:
     build: ./apps/web
     environment:

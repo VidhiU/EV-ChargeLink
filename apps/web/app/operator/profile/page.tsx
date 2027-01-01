@@ -14,7 +14,11 @@ const documentIcons: Record<string, string> = {
 };
 
 const documentStatus = (outcome: string | null) => {
-  if (outcome === "pass") return { label: "Evidence passed", style: "green" };
+  if (outcome === "pass") return { label: "AI verified", style: "green" };
+  if (outcome === "queued" || outcome === "running") return { label: "AI verification pending", style: "subtle" };
+  if (outcome === "error" || outcome === "manual") return { label: "Manual review required", style: "amber" };
+  if (outcome === "consent_required") return { label: "Re-upload required", style: "amber" };
+  if (outcome === "awaiting_station") return { label: "Awaiting station address", style: "subtle" };
   if (outcome === "fail") return { label: "Evidence needs correction", style: "amber" };
   if (outcome === "manual" || outcome === "duplicate") return { label: "Manual review", style: "amber" };
   return { label: "Awaiting listing review", style: "subtle" };
@@ -35,7 +39,7 @@ export default async function OperatorProfilePage() {
   return <ProfilePage account={account} title={title} description="Manage your business identity, personal contact details and submitted verification documents."
     breadcrumb={<ProfileBreadcrumb href="/operator" title={title} />}
     actions={<><span className={`badge ${uploaded === required.length ? "green" : "amber"}`}>
-      {uploaded === required.length ? "Required samples uploaded" : "Documents incomplete"}</span>
+      {uploaded === required.length ? "Required documents uploaded" : "Documents incomplete"}</span>
       <Link className="outline-button icon-button" href="#operator-contact"><ProfileIcon name="operator-edit" />Edit Profile</Link></>}>
     <div className="profile-grid">
       <aside className="profile-sidebar">
@@ -73,14 +77,14 @@ export default async function OperatorProfilePage() {
           <ul className="profile-document-list">
             {evidence.policy.allowed_documents.map((type) => {
               const document = current.get(type);
-              const status = document ? documentStatus(document.verification_outcome) : {
+              const status = document ? documentStatus(document.ai_status ?? document.verification_outcome) : {
                 label: required.includes(type) ? "Required" : "Optional", style: "subtle",
               };
               return <li className="profile-document-row" key={type}>
                 <span className={`profile-document-icon ${status.style === "amber" ? "profile-document-review" : ""}`}><ProfileIcon name={documentIcons[type] ?? "document-business"} /></span>
                 <div className="profile-document-copy"><strong>{documentLabel(type)}</strong>
                   {document ? <p className="muted"><code>{document.filename}</code> · Uploaded {istDate(document.created_at)}</p> :
-                    <p className="muted">Upload a synthetic sample for review.</p>}</div>
+                    <p className="muted">Upload a document for review.</p>}</div>
                 <span className={`badge ${status.style}`}>{status.label}</span>
                 <div className="profile-document-actions">
                   {document && <a className="outline-button" href={`/api/operator-documents/${document.id}`}>Download</a>}

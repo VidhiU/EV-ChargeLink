@@ -30,6 +30,17 @@ export function istRange(start: string, end: string) {
 }
 
 export function titleCase(status: string) {
+  const labels: Record<string, string> = {
+    test_paid: "Paid", test_payment: "Payment", demo_wallet: "Wallet", demo_bank: "Bank transfer",
+    local_test: "ChargeLink", razorpay_test: "Razorpay", razorpayx_test: "Bank transfer",
+    nvidia_document_review_requested: "Document verification requested", nvidia_document_review_finished: "Document verification completed",
+    operator_document_ai_review_finished: "Operator document verification completed",
+    reconcile_payment: "Payment status checked", reconcile_refund: "Refund status checked", reconcile_payout: "Payout status checked",
+    admin_account_provisioned: "Administrator account created", gateway_payment_captured: "Payment received",
+    gateway_extra_capture: "Additional payment received", verification_sample_reviewed: "Approval audit completed",
+    consent_required: "Document confirmation required", awaiting_station: "Awaiting station address",
+  };
+  if (labels[status]) return labels[status];
   return status.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
 }
 

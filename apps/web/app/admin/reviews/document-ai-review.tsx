@@ -8,11 +8,11 @@ import { WorkflowForm } from "@/app/workflow-form";
 
 const failures = {
   pdf_error: "The app could not render this PDF. Try again or open the original for manual review.",
-  ocr_error: "The app could not read this sample image. Try again or review it manually.",
-  timeout: "NVIDIA timed out. Try again or review the file manually.",
-  rate_limit: "NVIDIA reached the rate limit. Try again later.",
-  provider_error: "NVIDIA could not process this request. Check the API key and try again.",
-  invalid_result: "NVIDIA returned an incomplete or unreadable result. Try again or review the file manually.",
+  ocr_error: "The document could not be read. Try again or review it manually.",
+  timeout: "Verification took too long. Try again or review manually.",
+  rate_limit: "Verification is temporarily busy. Try again later.",
+  provider_error: "Automatic verification is temporarily unavailable.",
+  invalid_result: "The document could not be verified. Review it manually.",
 };
 const readability = { clear: "Clear", partial: "Partly readable", poor: "Hard to read" };
 const visual = { no_obvious_issues: "No obvious issues spotted", possible_anomaly: "Possible visual anomaly", uncertain: "Needs a closer look" };
@@ -37,8 +37,7 @@ const identifierOutcomes = {
 export async function DocumentAIReview({ item, token }: { item: Schema["ReviewItem"]; token: string }) {
   const files = [
     ...(item.operator_documents ?? []).map((file) => ({ ...file, source: "profile" })),
-    ...(item.documents ?? []).map((file) => ({ ...file, source: "listing" })),
-  ].filter((file) => file.document_type !== "legacy_sample");
+  ].filter((file) => ["business_registration", "signatory_id", "identity_proof", "property_permission"].includes(file.document_type));
   if (!files.length) return null;
   const page = await api<Schema["DocumentReviewPage"]>(`/api/v1/admin/reviews/${item.target}/${item.id}/document-ai`, {}, token);
   if (page.availability === "unavailable") return null;
@@ -50,14 +49,14 @@ export async function DocumentAIReview({ item, token }: { item: Schema["ReviewIt
 
   return <section className="tinted-panel stack-list" aria-labelledby="document-ai-heading">
     <h3 id="document-ai-heading">AI document review</h3>
-    <p className="muted">The app sends extracted text to NVIDIA to identify the document and read its expiry, name, address and identifiers. ChargeLink checks identifier formats and compares relevant fields against the submitted details. Inspect the original before making a decision.</p>
-    {page.availability === "disabled" && <p className="muted">NVIDIA review is disabled in this environment.</p>}
+    <p className="muted">Review document details and compare them against the submission.</p>
+    {page.availability === "disabled" && <p className="muted">Automatic verification is currently unavailable.</p>}
     {page.availability === "ready" && candidates.length > 0 && <WorkflowForm key={item.id} action={checkReviewDocument}>
       <input type="hidden" name="target" value={item.target} />
       <input type="hidden" name="revision_id" value={item.id} />
-      <label className="field-label">Sample document
+      <label className="field-label">Document
         <select className="field" name="document" required defaultValue="">
-          <option value="" disabled>Choose a PDF, JPEG, PNG or WebP sample</option>
+          <option value="" disabled>Choose a document</option>
           {candidates.map((file) => <option key={`${file.source}:${file.id}`} value={`${file.source}:${file.id}`}>
             {documentLabel(file.document_type)} · {file.filename}
           </option>)}
@@ -66,7 +65,7 @@ export async function DocumentAIReview({ item, token }: { item: Schema["ReviewIt
       <p className="muted">PDFs can have up to five pages and must open without a password.</p>
       <label className="inline-form">
         <input type="checkbox" name="synthetic_confirmed" required />
-        I confirm this is a synthetic sample and its extracted text can be sent to NVIDIA for review.
+        I confirm this is a sample document and authorize automated verification.
       </label>
       <button className="outline-button" type="submit">Run AI check</button>
     </WorkflowForm>}
@@ -84,7 +83,7 @@ export async function DocumentAIReview({ item, token }: { item: Schema["ReviewIt
       const file = files.find((file) => file.id === result.document_id && file.source === result.source);
       const observation = result.observation;
       return <li className="surface roomy stack-list" key={`${result.source}:${result.document_id}`}>
-        <div className="card-heading"><strong>{file ? documentLabel(file.document_type) : "Sample document"}</strong>
+        <div className="card-heading"><strong>{file ? documentLabel(file.document_type) : "Document"}</strong>
           <Status status={result.status === "running" && result.retryable ? "interrupted" : result.status} />
         </div>
         {observation && <dl className="review-facts">
@@ -116,10 +115,10 @@ export async function DocumentAIReview({ item, token }: { item: Schema["ReviewIt
             </div>;
           })}</dl>
         </section>}
-        {observation?.method === "ocr_only" && <p>The sample had too little readable text for an NVIDIA check.</p>}
+        {observation?.method === "ocr_only" && <p>The document needs manual review.</p>}
         {result.failure && <p>{failures[result.failure]}</p>}
         {result.status === "running" && <p>{result.retryable ? "You can retry this check." : "Refresh to see the result."}</p>}
-        {result.completed_at && <p className="muted">{result.model} · {istDate(result.completed_at)} {istTime(result.completed_at)} IST</p>}
+        {result.completed_at && <p className="muted">Reviewed {istDate(result.completed_at)} {istTime(result.completed_at)} IST</p>}
       </li>;
     })}</ul>}
   </section>;
