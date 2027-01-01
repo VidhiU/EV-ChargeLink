@@ -1,171 +1,99 @@
 # ChargeLink
 
-ChargeLink is an EV charging reservation platform with driver, operator, and admin workspaces. It uses Next.js, FastAPI, and parameterized PostgreSQL queries through psycopg. See the [build plan](<Documentation/ChargeLink Build Plan.md>) and [ERD](Diagrams/ERD-ev-platform-.mmd).
+ChargeLink is an EV charging station discovery and reservation platform with separate driver, operator, and administrator workspaces.
 
-Start with the [developer handoff](<Documentation/Developer Handoff.md>) and [feature status](<Documentation/Feature Status.md>) when taking over development.
+## Features
 
-## Run locally
+| Driver | Operator | Administrator |
+| --- | --- | --- |
+| Account registration and vehicle profiles | Station and charger registration | Operator and listing review |
+| Map search and compatible charger filters | Scheduling and booking management | Platform payments and withdrawal review |
+| Slot booking and test payments | Verification documents, complaints and wallet | Complaint oversight and audit history |
+| Booking history, reviews and notifications | Listing revisions and payouts | Platform settings and verification monitoring |
 
-Start Docker Desktop or another Docker Engine with Compose, then run from the project directory:
+## Technology stack
 
-```sh
-docker compose up --build --wait
-```
+- Frontend — Next.js, React and TypeScript
+- Backend — Python and FastAPI
+- Database — PostgreSQL with parameterized SQL through psycopg
+- Maps — MapLibre, OpenStreetMap and Photon
+- Document verification — Tesseract OCR and NVIDIA Nemotron
+- Payment integration — local simulator and optional Razorpay Test Mode
+- Background tasks — Python workers
+- Local environment — Docker Compose
 
-Compose creates the local database, applies migrations, and seeds the demo data. Open [ChargeLink](http://127.0.0.1:3000) or the [FastAPI docs](http://127.0.0.1:8000/docs). To change the host ports, set `CHARGELINK_WEB_PORT` or `CHARGELINK_API_PORT` before starting Compose.
+## Getting started
 
-The running app uses the main PostgreSQL database, `chargelink`. Use the [main database restore guide](<Documentation/Main Database.md>) to restore the seeded accounts, Mumbai and Pune stations, and booking data. The credentials below apply to the smaller starter dataset.
+Install Git and Docker Desktop (or Docker Engine with Compose). Open a terminal in the project directory and start Docker.
 
-| Workspace | Local sign-in |
-| --- | --- |
-| Driver | `driver@chargelink.test` / `driver-demo-only` |
-| Operator | `operator@chargelink.test` / `operator-demo-only` |
-| Admin | `admin@chargelink.test` / `admin-demo-only` |
-
-Demo accounts work only in development mode. Compose binds the web and API ports to the local machine.
-
-To provision your own administrator, run from a trusted terminal once the database migrations are applied:
-
-```sh
-docker compose exec api python -m app.provision_admin --email new-admin@example.test --name "Platform Administrator"
-```
-
-Use a unique email and enter a password of at least 12 characters at the hidden prompt, then confirm it. The example `.test` address is for local development. The command stores the Argon2 hash, registers an internal admin account, and records an audit event. Existing accounts are protected from replacement. Credentials for production administrators should be entered privately when provisioning against the deployment database.
-
-### Authentication
-
-All three roles sign in with email and password and receive a signed JWT bearer access token. Next.js keeps it in the HTTP-only session cookie. The existing PostgreSQL session record allows logout and account disabling to invalidate tokens. Tokens expire after eight hours.
-
-First-time drivers can use **Sign up as Driver** on the sign-in page or open [driver registration](http://127.0.0.1:3000/driver/signup). Enter a name, email address and password of at least 12 characters to register, then complete vehicle and location onboarding. Drivers sign in with their registered email and password on subsequent visits. A contact number is optional in their profile. Registration checks email syntax and stores an Argon2 password hash in PostgreSQL.
-
-### Account email verification and password recovery
-
-The sign-in page includes **Forgot password?** for all three roles. An individually registered or internally provisioned account can request a password reset link from the registered email address. In the profile, choose **Send verification link** to confirm email ownership. The three shared demo accounts retain their published credentials.
-
-For local testing, edit your ignored `.env` using the account email settings in `.env.example`. Generate a separate random link signing key with `openssl rand -hex 32`. Set the following values alongside it for the local mail inbox.
-
-```dotenv
-CHARGELINK_APP_PUBLIC_ORIGIN=http://127.0.0.1:3000
-CHARGELINK_SMTP_HOST=mailpit
-CHARGELINK_SMTP_PORT=1025
-CHARGELINK_SMTP_FROM=no-reply@chargelink.test
-CHARGELINK_SMTP_SECURITY=none
-```
+Copy `.env.example` to `.env`. On macOS or Linux, use the following command:
 
 ```sh
-docker compose --profile mail-preview up -d --build --wait
+cp .env.example .env
 ```
 
-Register a synthetic `.test` driver or operator account, request a link if needed and open the [local email inbox](http://127.0.0.1:8025) after the worker has had time to deliver the message. Mailpit captures messages locally on port 8025. For deployed email delivery, replace the configuration with your SMTP host, port, permitted sender, credentials, TLS setting and HTTPS public origin. See the [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/).
+For Windows PowerShell, use:
 
-Select the profile chip in any workspace to open the role's Figma-based profile and security screen. You can inspect active sessions and sign out one device or all devices. Individually registered and provisioned accounts can update their password by entering the current password. The change keeps a replacement session on the current browser and signs out earlier sessions. The shared demo credentials stay fixed for testing.
+```powershell
+Copy-Item .env.example .env
+```
 
-To keep local sessions valid across API restarts, create an ignored `.env` file from `.env.example` and set `CHARGELINK_JWT_SECRET` to a random key generated by `openssl rand -hex 32`. If the key is omitted, the development API generates a temporary process-level key. Outside development, FastAPI needs a configured `JWT_SECRET` with at least 32 bytes of key material. Sign in again after switching from the old session-token format or rotating the signing key.
+Set `CHARGELINK_JWT_SECRET` in the local `.env` to a randomly generated value. You can generate one with `openssl rand -hex 32` if OpenSSL is installed. Keep the default `local_test` payment and payout settings for the local demonstration.
 
-## Try the booking flow
-
-1. Sign in as the operator. Upload the two required synthetic credentials from the dashboard's verification banner or **More → Verification documents**. Companies upload business registration and signatory ID. Private hosts upload identity and property permission. Then submit a station with one or more CCS2 chargers, operating hours and optional station evidence. Add up to ten chargers per submission. Each sample may be up to 2 MB, with 8 MB total per form.
-2. The document worker checks the credentials and the listing worker checks duplicates and technical details. Passing submissions publish automatically. Sign in as admin and open **Review Queue** for flagged submissions and make a manual decision. Operators can view the findings, revise a rejected item or request a manual appeal.
-3. Sign in as the driver. Find the approved station on the map or search for its public area. Pick your vehicle, charger, date, and one-hour slot. If today’s operating hours have passed, pick tomorrow.
-4. Continue to checkout and confirm a test payment. The reservation appears under **My Bookings** and the operator’s **Bookings & Slots**. The seeded Pune station is available for trying checkout directly.
-
-### Try NVIDIA document review
-
-Get a developer API key for the hosted Nemotron 3 Nano Omni model and set `CHARGELINK_NVIDIA_API_KEY` in your local `.env`. Recreate the API and document worker with `docker compose up -d api document-worker`. [NVIDIA model and API key](https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning)
-
-Upload a synthetic PDF (one to five pages, without password protection), JPEG, PNG or WebP as a required operator credential, and confirm the sample can be sent for automatic AI review. The document worker renders PDF pages and reads text locally with Tesseract. NVIDIA receives extracted text only. Company and signatory checks start after upload; the private host property permission check starts when the station address is submitted. Identical document versions and submitted details reuse the existing result. [Tesseract documentation](https://tesseract-ocr.github.io/tessdoc/)
-
-The review compares the relevant company or contact name and station address with the values saved at submission. It checks the property or service address on site documents and shows a match, possible mismatch or a reason to check manually. The admin can rerun earlier AI checks on pending submissions from the same panel.
-
-Identifier checks show whether a CIN, GSTIN, Udyam number, PAN or Aadhaar number follows its expected format. A masked or unreadable number goes to manual review. When an identity proof and a property permission both name the submitted operator, the panel can compare their PAN or Aadhaar numbers. Results and audit events show findings without the numbers. [CIN format](https://www.mcacdm.nic.in/docs/metadata.pdf#page=1) · [GSTIN format](https://www.gstcouncil.gov.in/sites/default/files/e-version-gst-flyers/Excise_51%20GST_Flyer_1030-Corr-Binder-230819.pdf#page=13) · [Udyam format](https://udyamregistration.gov.in/Udyam_Verify.aspx) · [PAN format](https://www.incometaxindia.gov.in/documents/d/guest/1-permanent-account-number-pan-pdf#page=2) · [Masked Aadhaar](https://www.uidai.gov.in/en/aadhaar-online-services)
-
-The automatic workflow is restricted to fabricated samples in development. Missing required credentials block new submission. A passing document check requires readable text, the expected type, matching submitted details, applicable valid identifier formats and no readable expired date. Duplicate evidence, duplicate location, technical risk, uncertain results and provider errors route the listing to manual review; only passing stations and chargers go live automatically. Operators see the reason on the dashboard and station evidence tab. Optional station evidence and any charger files retained in older drafts receive duplicate checks only. Previously published listings and older records are retained. `OPERATOR_DOCUMENT_VERIFICATION=fixture` is an explicit development-only setting for the historical fixture regression suites.
-
-### Test payment gateway
-
-The default local test gateway supports confirmed, declined and delayed payments. Select **Simulate delayed capture** to watch an authorized payment become captured through the worker. Open **Payments & Escrow** as an admin to see reconciliation activity. Test refunds follow the operator cancellation and complaint workflows. Operators can request a withdrawal from their redeemable wallet; admin approval processes a local test payout.
-
-For optional Razorpay Test Mode checkout, configure the following keys in the ignored `.env` file using your Razorpay Test Dashboard (the key ID must begin with `rzp_test_`). The test gateway uses automatically captured INR payments. Set `CHARGELINK_PAYMENT_PROVIDER=razorpay_test`, `CHARGELINK_RAZORPAY_TEST_KEY_ID`, `CHARGELINK_RAZORPAY_TEST_KEY_SECRET` and `CHARGELINK_RAZORPAY_TEST_WEBHOOK_SECRET`. Configure the matching test webhook at a reachable HTTPS URL ending in `/api/v1/payments/webhooks/razorpay` for `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, `refund.processed` and `refund.failed`. Localhost checkout can also verify a completed payment via an API fetch, and the worker checks pending orders and refunds. [Razorpay checkout guide](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps).
-
-For optional RazorpayX Test Mode payouts, configure `CHARGELINK_PAYOUT_PROVIDER=razorpayx_test`, its distinct `CHARGELINK_RAZORPAYX_TEST_KEY_ID`, `CHARGELINK_RAZORPAYX_TEST_KEY_SECRET` and `CHARGELINK_RAZORPAYX_TEST_WEBHOOK_SECRET`. Set `CHARGELINK_RAZORPAYX_TEST_ACCOUNT_NUMBER` to the test debit account and `CHARGELINK_RAZORPAYX_TEST_FUND_ACCOUNTS` to a JSON object with the `demo_wallet` and `demo_bank` keys mapped to dummy bank fund accounts in Test Mode. Use a reachable HTTPS webhook ending in `/api/v1/payments/webhooks/razorpayx` for queued, initiated, processed and reversed payout events. Test payouts may require advancing the state in the dashboard. [RazorpayX test mode](https://razorpay.com/docs/x/dashboard/test-mode).
-
-Restart the stack after configuration. The local simulator remains available with `CHARGELINK_PAYMENT_PROVIDER=local_test` and `CHARGELINK_PAYOUT_PROVIDER=local_test`. Generate `CHARGELINK_LOCAL_PAYMENT_WEBHOOK_SECRET` privately with `openssl rand -hex 32` if testing external callbacks into the local simulator. Use synthetic data and test credentials only. The test adapters reject live key IDs.
-
-A separate worker expires unpaid holds, reconciles gateway payments, refunds and payouts, releases eligible test balances, sends in-app reminders, and processes verification fixtures. Each workspace has five main tabs and a **More** menu for secondary pages. The account area provides profile and notification shortcuts. The map loads OpenStreetMap tiles in the browser and the station list works independently. Set `CHARGELINK_MAP_TILE_URL` to use another compatible raster tile URL.
-
-Open **Payments & escrow → Payment exceptions** to inspect failed refunds and stuck payouts. Open a case to see the provider timeline and recheck the status when a test provider reference is available.
-
-Drivers can select **Use my location** to see compatible stations ordered by straight-line distance within a selectable radius. The initial radius is 25 km. Typing a city or area shows up to five Indian place suggestions from Photon. Select a suggestion to move the map and see eligible stations within its geographic bounds, even when their listing text omits the place name. For point-only and landmark matches the search area is approximate. The map centers on the chosen area even with no matching stations. Clear the search or select **Use my location** to resume nearby discovery. Operators can type a street address or landmark and select **Find on map**. The first result fills the latitude and longitude fields, and other matches can be selected. The pin can be moved or coordinates entered manually. Private station distances, area searches and map pins use an approximate public location until booking confirmation.
-
-Local address searches use the [Photon demo server](https://github.com/komoot/photon#demo-server) for occasional requests. Configure `CHARGELINK_GEOCODER_URL` with a Photon-compatible endpoint for regular or production use. For private properties, search a public landmark and adjust the pin on the map before entering the exact street address.
-
-Operators can add charger batches to an existing station from its details page. Each charger reuses the operator credential checks and independently evaluates duplicate evidence and technical details. Operators can inspect the verifier's reasons in the station evidence tab.
-
-Use **Save draft** on the new station form to pause unfinished station and charger setup, including optional synthetic samples. Resume or discard drafts from **My Stations**. The draft enters verification only after **Submit for review**. Admins can select short or detailed operator verification explanations under **More → Verification**.
-
-On an existing station, open **Add chargers** and select **Save charger draft** to save an incomplete batch. Resume or discard it under **Saved charger drafts** on that station. Select **Submit chargers for review** when the batch is ready.
-
-Open **Submit station changes** and select **Save station change draft** to save edits to an existing station, including verification samples, replacement gallery photos and planned photo removals. Resume or discard the draft from the station dashboard. **Submit station for review** sends those changes through the usual review process.
-
-For an individual charger, open **Submit charger changes** and select **Save charger change draft**. The draft saves the rate, operating hours and charger details. Resume or discard it from that charger's card. Drivers keep the approved rate and hours until the submitted changes are approved.
-
-Download booking payments as CSV from **Wallet & payouts** as an operator or **Payments & escrow** as an admin. The download includes every row matching the applied escrow, cancellation and booking confirmation date filters across all pages. Dates use IST and monetary amounts are in paise.
-
-Admins can search the **Audit Log** by action, actor, reason or reference and filter by source and IST date. Open **View audit trail** on a verification run to see related events and their recorded model, confidence, risk and findings.
-
-Under **Verification → Sampled approvals**, admins can review evidence captured for an automatic approval, record their findings, or revoke the approval. Completed reviews keep the reviewer, date and reason. Revocation follows the usual cancellation and simulated refund rules.
-
-Open **Review Queue → Appeals** to review operator appeals. Each appeal shows the original rejection, the exact station or charger revision, and the evidence versions captured at submission. The final decision stays available in **Appeal history**.
-
-Operators can open **View withdrawal history** from **Wallet & payouts** to browse every request by status. In **Withdrawals**, admins can search for a request and review its saved balance and payout destination alongside earlier requests from the same operator.
-
-Use **Driver gallery photos** during station setup or when submitting station changes. Pick up to four still JPEG, PNG or WebP images. The form accepts files up to 2 MB each and 8 MB in total including private proof samples. The admin previews proposed images in **Review Queue** and approves the station revision. Drivers then see the approved cover in discovery and can switch between photos on the station page. The original published gallery stays visible during review. Use synthetic gallery images in development.
-
-The driver map shows a station's average rating and a heart for saving or removing a favorite. Switching the selected vehicle immediately updates the compatible charger results. The station booking page also shows rated power guidance when the vehicle's charging limit is known.
-
-### Browser notifications
-
-For booking, complaint, verification and other alerts on supported browsers, configure local Web Push credentials once and restart the services.
+Start the application:
 
 ```sh
-python3 scripts/configure_web_push.py --subject https://github.com/VidhiU/EV-ChargeLink
 docker compose up -d --build --wait
 ```
 
-Select the notification bell in any role and choose **Enable browser notifications**. Grant the browser's permission prompt. Alerts remain enabled for the active sign-in session and can be disabled on the same page. Use a persistent signing key, a public contact URI and HTTPS in a deployed environment. The key generator keeps the private key in the ignored `.env` file.
+| Service | URL |
+| --- | --- |
+| ChargeLink | http://localhost:3000 |
+| FastAPI documentation | http://localhost:8000/docs |
+| API health check | http://localhost:8000/health |
 
-Select your profile chip to edit account information. Operators can select a simulated payout destination and view held, released or refunded booking earnings under **Wallet & Payouts**. Admins can open **Payments & Escrow** and **Withdrawals** from More, and select the **Users** tab to review these records.
+Compose starts the web app, API, PostgreSQL database, and background workers. It initializes the database schema during startup. Use the [main database guide](<Documentation/Main Database.md>) to restore the supplied accounts, stations, photos, and bookings into a fresh local database. Account details are shared privately with the project team.
 
-Open **Complaints** in each workspace to search by station or booking reference and filter by category, status, assigned team, or date. The lists provide 25 records per page, and each complaint includes its status history. Operators can apply the same filters within a station. Admins can follow **Review operator cancellations** to find cancelled bookings and refunded amounts, with cancellation reasons and recorded actor roles.
-
-Drivers can attach up to four photos when reporting a charging issue (JPEG, PNG or WebP, 2 MB each). The driver who filed the complaint, the station's operator and admins can preview the validated images and download their original files from the complaint history.
-
-Operators can open a station's **Availability** view and select **Retire charger** to permanently archive a charger. Enter a reason and confirm retirement after handling confirmed reservations and pending listing reviews. Unpaid holds expire, and retired chargers remain selectable in session history. Admins can view the archived charger and its retirement audit trail on the operator account page.
-
-Drivers can search **My Bookings** by station, vehicle or booking reference and page through the results in either slot-date order. Admins can open a driver from **Users** and page through booking, payment and complaint histories independently.
-
-## Development checks
+Drivers and operators can sign up from the corresponding role tab. To provision an administrator, run:
 
 ```sh
-docker compose exec api python -m app.migrate
-docker compose exec -T api python - < apps/api/tests/test_tokens.py
-docker compose exec -T api python - < apps/api/tests/test_driver_auth.py
-docker compose exec -T api python - < apps/api/tests/test_account_recovery.py
-docker compose exec -T api python - < apps/api/tests/test_payment_gateway.py
-docker compose exec -T api python - < apps/api/tests/test_station_discovery.py
-docker compose exec -T api python - < apps/api/tests/test_charger_batch.py
-docker compose exec -T api python - < apps/api/tests/test_complaint_history.py
-docker compose exec -T api python - < apps/api/tests/test_geocoding.py
-docker compose exec -T api python - < apps/api/tests/test_web_push.py
-curl --fail http://127.0.0.1:8000/health
-cd apps/web
-npm ci
-npm run typecheck
-npm run build
+docker compose exec api python -m app.provision_admin --email admin@example.test --name "Administrator"
 ```
 
-Run `npm run api:types` from `apps/web` with the API running on port 8000 whenever an API schema changes.
+Enter a unique password at the hidden prompt.
 
-To stop the local stack and retain the database volume, run `docker compose down`.
+## Optional service configuration
 
-The local walkthrough uses synthetic verification and simulated money movement. The [feature status](<Documentation/Feature Status.md>) lists provider-dependent work.
+Set the relevant values in the ignored local `.env` file.
+
+- For automatic document verification, configure `CHARGELINK_NVIDIA_API_KEY`. The local workflow evaluates sample credentials using OCR, the configured model, and validation rules. Uncertain results go to the manual review queue.
+- For Razorpay Test Mode, set `CHARGELINK_PAYMENT_PROVIDER=razorpay_test` and configure the test key ID, key secret and webhook secret. The default simulator works without external payment credentials.
+- For email verification and recovery, use the account email and SMTP settings in `.env.example`. The local Mailpit service can be started using `docker compose --profile mail-preview up -d --build --wait`.
+- For browser notifications, run `python3 scripts/configure_web_push.py --subject https://github.com/VidhiU/EV-ChargeLink` with Python and the API dependencies installed.
+
+Rebuild or restart the relevant containers after changing configuration. The supplied accounts, sample documents, and payments are intended for a local project demonstration.
+
+## Application walkthrough
+
+1. Sign in or register as an operator. Upload the required credentials under **More → Verification documents**.
+2. Create a station, set its location, add gallery photographs, and configure the individual chargers and operating hours. Submit for verification.
+3. Sign in as an administrator to inspect flagged submissions and make manual decisions.
+4. Sign in as a driver, select a vehicle, find a compatible approved charger on the map, and reserve a slot.
+5. Complete a test payment. View the booking from the driver and operator workspaces.
+
+## Project documentation
+
+- [Driver module requirements](<Documentation/EV Charger Platform — User Module Specification.md>)
+- [Operator module requirements](<Documentation/EV Charger Platform — Operator Module Specification.md>)
+- [Administrator module requirements](Documentation/EV_Charger_Platform___Admin_Module_Specification_v2_AI.md)
+- [Database restore instructions](<Documentation/Main Database.md>)
+- [Input validation rules](<Documentation/Input Validation.md>)
+- [Original entity relationship diagram](Diagrams/ERD-ev-platform-.mmd)
+
+## Stop the application
+
+```sh
+docker compose down
+```
+
+The PostgreSQL volume persists when the application is stopped. Keep database backups, account credentials, uploaded sample files, and API keys private.
