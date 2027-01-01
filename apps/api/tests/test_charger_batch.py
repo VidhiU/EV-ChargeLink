@@ -131,11 +131,52 @@ class ChargerBatchTests(unittest.TestCase):
                             self.check_technical_verification()
                             self.check_complaint_photos_and_charger_retirement()
                             self.check_account_security()
+                            self.check_input_validation()
                         finally:
                             server.terminate()
                             server.wait(timeout=15)
             finally:
                 manager.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
+
+    def check_input_validation(self):
+        password = "do-not-return-this-password"
+        invalid_signup = self.call("/auth/operator/signup", payload={
+            "display_name": " ", "company": "", "operator_type": "unknown", "email": "invalid",
+            "phone": "+919876543210", "password": password,
+        }, expected=422)
+        errors = invalid_signup["detail"]
+        self.assertEqual({error["loc"][-1] for error in errors},
+                         {"display_name", "company", "operator_type", "email", "phone"})
+        self.assertTrue(all("input" not in error for error in errors))
+        self.assertNotIn(password, json.dumps(invalid_signup))
+        self.call("/auth/driver/signup", payload={
+            "display_name": "Sample Driver", "email": "form-driver@example.test", "password": " " * 12,
+        }, expected=422)
+
+        tokens = {role: self.call("/auth/password", payload={
+            "role": role, "email": f"{role}@chargelink.test", "password": f"{role}-demo-only",
+        })["token"] for role in ("driver", "operator", "admin")}
+        driver, operator, admin = (tokens[role] for role in ("driver", "operator", "admin"))
+        driver_profile = {"display_name": "Validation Driver"}
+        self.call("/driver/profile", driver, {**driver_profile, "phone": "9876543210"}, method="PATCH", expected=422)
+        self.call("/driver/profile", driver, {**driver_profile, "phone": None}, method="PATCH", expected=204)
+        self.call("/driver/profile", driver, {**driver_profile, "phone": "+919000001731"}, method="PATCH", expected=204)
+        operator_profile = {"display_name": "Validation Operator", "company": "Validation Company",
+                            "payout_destination": "demo_wallet"}
+        self.call("/operator/profile", operator, {**operator_profile, "phone": "+919876543210"}, method="PATCH", expected=422)
+        self.call("/operator/profile", operator, {**operator_profile, "phone": "+919000001731"}, method="PATCH", expected=409)
+        self.call("/operator/profile", operator, {**operator_profile, "phone": "+919000001732"}, method="PATCH", expected=204)
+
+        bad_station = {"station": {**station("Validation station"), "latitude": 91},
+                       "chargers": [{**charger("validation", 50, 40000, 0), "power_kw": -1}]}
+        invalid_listing = self.call("/operator/stations", operator, bad_station, expected=422)
+        self.assertEqual({tuple(error["loc"]) for error in invalid_listing["detail"]},
+                         {("body", "station", "latitude"), ("body", "chargers", 0, "power_kw")})
+        self.call("/driver/stations?minimum_kw=50&maximum_kw=10", driver, expected=422)
+        settings = self.call("/admin/settings", admin)
+        data = {**settings, "commission_bps": 10001, "hold_minutes": 0}
+        invalid_settings = self.call("/admin/settings", admin, data, method="PUT", expected=422)
+        self.assertEqual({error["loc"][-1] for error in invalid_settings["detail"]}, {"commission_bps", "hold_minutes"})
 
     def check_batch_workflow(self):
         tokens = {role: self.call("/auth/password", payload={"role": role, "email": f"{role}@chargelink.test",

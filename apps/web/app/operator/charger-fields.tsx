@@ -1,10 +1,9 @@
 import { connectors } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { ScheduleFields } from "./schedule-fields";
-import { SampleDocumentField } from "./sample-document-field";
 
-export function ChargerFields({ charger, draft, offerProof, prefix = "" }: {
-  charger?: Schema["ChargerSummary"]; draft?: Schema["DraftChargerChangeView"]; offerProof: boolean; prefix?: string;
+export function ChargerFields({ charger, draft, prefix = "" }: {
+  charger?: Schema["ChargerSummary"]; draft?: Schema["DraftChargerChangeView"]; prefix?: string;
 }) {
   const values = draft ?? charger;
   const price = draft ? draft.price : charger ? charger.price_per_hour_paise / 100 : undefined;
@@ -15,15 +14,14 @@ export function ChargerFields({ charger, draft, offerProof, prefix = "" }: {
         <label className="field-label">Connector Type<select className="field" name={`${prefix}connector_type`} defaultValue={values?.connector_type ?? "CCS2"}>
           {connectors.map((connector) => <option key={connector}>{connector}</option>)}
         </select></label>
-        <label className="field-label">Rated Power (kW)<input className="field" name={`${prefix}power_kw`} type="number" step=".01" min=".01" defaultValue={values?.power_kw} required /></label>
-        <label className="field-label">Hourly Rate (₹)<input className="field" name={`${prefix}price`} type="number" step=".01" min=".01" defaultValue={price} required /></label>
+        <label className="field-label">Rated Power (kW)<input className="field" name={`${prefix}power_kw`} type="number" step=".01" min=".01" max="99999.99" defaultValue={values?.power_kw} required /></label>
+        <label className="field-label">Hourly Rate (₹)<input className="field" name={`${prefix}price`} type="number" step=".01" min=".01" max="1000000" defaultValue={price} required /></label>
       </div>
       <ScheduleFields schedule={values?.schedule} prefix={prefix} />
-      {offerProof && <fieldset className="form-fields"><legend className="field-label">Charger evidence (optional)</legend>
-        <SampleDocumentField title="Charger specification or datasheet" documentType="charger_datasheet" prefix={prefix} saved={draft?.documents} />
-        <SampleDocumentField title="Charger and connector photo" documentType="charger_photo" prefix={prefix} saved={draft?.documents} />
-        <p className="muted">Submitted evidence is automatically checked for duplicates.</p>
-      </fieldset>}
+      {draft?.documents?.map((file) => <label className="checkbox-label" key={file.document_type}>
+        <input type="checkbox" name={`${prefix}remove_document`} value={file.document_type} />
+        Remove saved attachment · {file.filename}
+      </label>)}
     </>
   );
 }

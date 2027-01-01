@@ -33,9 +33,9 @@ async function sampleProof(form: FormData, field: string) {
   return { filename: file.name, base64: Buffer.from(await file.arrayBuffer()).toString("base64") };
 }
 
-async function categorizedDocuments(form: FormData, types: readonly string[], prefix = "") {
+async function categorizedDocuments(form: FormData, types: readonly string[]) {
   const documents = await Promise.all(types.map(async (document_type) => {
-    const proof = await sampleProof(form, `${prefix}${document_type}`);
+    const proof = await sampleProof(form, document_type);
     return proof ? { ...proof, document_type } : undefined;
   }));
   return documents.filter((document) => document !== undefined);
@@ -61,7 +61,7 @@ async function stationData(form: FormData) {
   };
 }
 
-async function chargerFormData(form: FormData, prefix = "") {
+function chargerFormData(form: FormData, prefix = "") {
   const intervals = form.getAll(`${prefix}period_id`).map((id) => ({
     weekday: Number(value(form, `${prefix}weekday_${id}`)),
     opens_at: value(form, `${prefix}opens_${id}`),
@@ -73,13 +73,11 @@ async function chargerFormData(form: FormData, prefix = "") {
     power_kw: value(form, `${prefix}power_kw`),
     price: value(form, `${prefix}price`),
     schedule: intervals,
-    proof: await sampleProof(form, `${prefix}charger_proof`),
-    documents: await categorizedDocuments(form, ["charger_datasheet", "charger_photo"], prefix),
   };
 }
 
-async function chargerData(form: FormData, prefix = "") {
-  const { price, ...data } = await chargerFormData(form, prefix);
+function chargerData(form: FormData, prefix = "") {
+  const { price, ...data } = chargerFormData(form, prefix);
   return { ...data, price_per_hour_paise: pricePaise(price) };
 }
 
@@ -91,22 +89,22 @@ function chargerKeys(form: FormData) {
   return keys;
 }
 
-async function chargerBatchData(form: FormData) {
+function chargerBatchData(form: FormData) {
   const keys = chargerKeys(form);
-  if (!keys.length) return [await chargerData(form)];
-  return Promise.all(keys.map((key) => chargerData(form, `charger_${key}_`)));
+  if (!keys.length) return [chargerData(form)];
+  return keys.map((key) => chargerData(form, `charger_${key}_`));
 }
 
-async function chargerDraftFields(form: FormData, prefix = "") {
-  return { ...await chargerFormData(form, prefix), remove_documents: form.getAll(`${prefix}remove_document`).map(String) };
+function chargerDraftFields(form: FormData, prefix = "") {
+  return { ...chargerFormData(form, prefix), remove_documents: form.getAll(`${prefix}remove_document`).map(String) };
 }
 
-async function chargerDraftData(form: FormData) {
+function chargerDraftData(form: FormData) {
   const keys = chargerKeys(form);
   const version = value(form, "draft_version");
   return {
     version: version ? Number(version) : undefined,
-    chargers: await Promise.all(keys.map(async (key) => ({ key, ...await chargerDraftFields(form, `charger_${key}_`) }))),
+    chargers: keys.map((key) => ({ key, ...chargerDraftFields(form, `charger_${key}_`) })),
   };
 }
 
@@ -116,7 +114,7 @@ async function stationDraftFields(form: FormData) {
 
 async function draftData(form: FormData) {
   return {
-    ...await chargerDraftData(form),
+    ...chargerDraftData(form),
     station: await stationDraftFields(form),
   };
 }
@@ -160,7 +158,7 @@ export async function submitStation(_: FormState, form: FormData): Promise<FormS
       await api<Schema["SubmissionResult"]>(`/api/v1/operator/station-drafts/${draftId}/submit`, json(await draftData(form)), token);
     } else {
       await api<Schema["SubmissionResult"]>("/api/v1/operator/stations", json({
-        station: await stationData(form), chargers: await chargerBatchData(form),
+        station: await stationData(form), chargers: chargerBatchData(form),
       }), token);
     }
   } catch (error) {
@@ -207,7 +205,7 @@ export async function submitListingChange(_: FormState, form: FormData): Promise
         const data = {
           version: version ? Number(version) : undefined,
           base_revision_id: value(form, "base_revision_id"),
-          ...(stationChange ? { station: await stationDraftFields(form) } : { charger: await chargerDraftFields(form) }),
+          ...(stationChange ? { station: await stationDraftFields(form) } : { charger: chargerDraftFields(form) }),
         };
         if (saveDraft) {
           const saved = revisionDraft
@@ -219,18 +217,18 @@ export async function submitListingChange(_: FormState, form: FormData): Promise
           await api(`${revisionDrafts}/${revisionDraft}/submit`, json(data), token);
         }
       } else {
-        await api(`${listingPath}/revisions`, json(stationChange ? await stationData(form) : await chargerData(form)), token);
+        await api(`${listingPath}/revisions`, json(stationChange ? await stationData(form) : chargerData(form)), token);
       }
     } else if (value(form, "intent") === "draft") {
-      const data = await chargerDraftData(form);
+      const data = chargerDraftData(form);
       const saved = draft
         ? await api<Schema["ChargerDraftView"]>(`${draftPath}/${draft}`, { method: "PUT", body: JSON.stringify(data) }, token)
         : await api<Schema["ChargerDraftView"]>(draftPath, json(data), token);
       destination = `${stationPath}?charger_draft=${saved.id}#add-chargers`;
     } else if (draft) {
-      await api(`${draftPath}/${draft}/submit`, json(await chargerDraftData(form)), token);
+      await api(`${draftPath}/${draft}/submit`, json(chargerDraftData(form)), token);
     } else {
-      await api(`/api/v1/operator/stations/${station}/chargers/batch`, json({ chargers: await chargerBatchData(form) }), token);
+      await api(`/api/v1/operator/stations/${station}/chargers/batch`, json({ chargers: chargerBatchData(form) }), token);
     }
   } catch (error) {
     return errorState(error);

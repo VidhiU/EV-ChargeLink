@@ -9,12 +9,17 @@ export function requiredCredentials(evidence: Schema["OperatorDocuments"]) {
   }));
 }
 
-export function OperatorVerificationBanner({ evidence, pendingListing = false }: { evidence: Schema["OperatorDocuments"]; pendingListing?: boolean }) {
+export function OperatorVerificationBanner({ evidence, pendingListing = false, hideWhenVerified = false }: {
+  evidence: Schema["OperatorDocuments"];
+  pendingListing?: boolean;
+  hideWhenVerified?: boolean;
+}) {
   const required = requiredCredentials(evidence);
   const missing = required.filter(({document}) => !document || document.ai_status === "consent_required");
   const pending = required.some(({document}) => ["queued", "running"].includes(document?.ai_status ?? ""));
   const manual = required.some(({document}) => ["manual", "error"].includes(document?.ai_status ?? ""));
   const verified = required.length > 0 && required.every(({document}) => document?.ai_status === "pass");
+  if (verified && hideWhenVerified) return pendingListing ? <VerificationRefresh pending /> : null;
   const heading = missing.length ? "Action required · Verify your operator documents" : verified ? "AI-verified operator documents"
     : manual ? "Operator documents need manual review" : pending ? "AI verification in progress" : "Operator documents uploaded";
   const description = missing.length ? "Upload the required documents before submitting stations or chargers. New listings cannot be published until the documents are reviewed."

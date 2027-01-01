@@ -62,7 +62,8 @@ export default async function OperatorPage({ params, searchParams }: { params: P
       <Link className="breadcrumb" href="/operator/profile">Manage payout destination</Link>
       <WorkflowForm action={operatorTool}><input type="hidden" name="action" value="withdraw" />
         <label className="field-label">Amount in rupees<input className="field" type="number" name="amount"
-          min={wallet.minimum_withdrawal_paise / 100} step=".01" required /></label>
+          min={wallet.minimum_withdrawal_paise / 100} max={Math.min(wallet.redeemable_paise / 100, 1000000000)}
+          step=".01" required /></label>
         <button className="green-button" disabled={wallet.redeemable_paise < wallet.minimum_withdrawal_paise}>Request withdrawal</button>
       </WorkflowForm>
     </section>

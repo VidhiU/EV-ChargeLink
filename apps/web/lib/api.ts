@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import type { paths } from "./api.generated";
 import type { Identity, Role } from "./contracts";
 import { displayCopy } from "./display-copy";
+import { apiValidationMessage } from "./form-validation";
 
 export const sessionCookie = "chargelink_session";
 export const apiBase = process.env.API_URL ?? "http://127.0.0.1:8000";
@@ -25,11 +26,7 @@ export async function api<T>(path: ApiPath | `${ApiPath}?${string}`, init: Reque
   if (!response.ok) {
     const data: unknown = await response.json().catch(() => null);
     const detail = data && typeof data === "object" && "detail" in data ? data.detail : undefined;
-    const validation = Array.isArray(detail) ? detail[0] : null;
-    const message = validation && typeof validation.msg === "string"
-      ? validation.msg.replace(/^Value error, /, "")
-      : "Please check the details you entered.";
-    throw new ApiError(response.status, typeof detail === "string" ? detail : message);
+    throw new ApiError(response.status, apiValidationMessage(detail));
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

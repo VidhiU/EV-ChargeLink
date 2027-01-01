@@ -1,7 +1,9 @@
 from collections import defaultdict
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.account_recovery import router as account_recovery_router
 from app.appeal_review import router as appeal_review_router
@@ -37,6 +39,16 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="ChargeLink API", version="0.2.0", max_body_size=12 * 1024 * 1024, lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    # Keep field locations and messages without echoing passwords, tokens or uploaded files.
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": error["loc"], "msg": error["msg"], "type": error["type"]} for error in exc.errors()
+    ]})
+
+
 api = APIRouter(prefix="/api/v1")
 api.include_router(auth_router)
 api.include_router(account_recovery_router)

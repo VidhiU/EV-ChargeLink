@@ -11,8 +11,7 @@ export default async function DriverSignup() {
   return <><WorkspaceHeader />
     <main className="sign-in-page">
       <section className="sign-in-panel" aria-labelledby="signup-heading">
-        <h1 id="signup-heading">Create your account</h1>
-        <p className="signup-intro">Register as a driver using your email address.</p>
+        <h1 id="signup-heading">Sign up as Driver</h1>
         <DriverRegistrationForm />
         <p className="location-actions">Already have an account? <Link href="/?role=driver">Sign in</Link></p>
       </section>

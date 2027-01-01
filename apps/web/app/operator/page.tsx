@@ -31,7 +31,8 @@ export default async function OperatorStations({ searchParams }: { searchParams:
           <div><h1>My Stations</h1><p className="muted">Manage charging locations, availability, and approval status.</p></div>
           <Link href="/operator/stations/new" className="green-button">+ Add New Station</Link>
         </div>
-        {evidence.automatic_verification && <OperatorVerificationBanner evidence={evidence} pendingListing={stations.some((station) => station.verification_outcome === "pending")} />}
+        {evidence.automatic_verification && <OperatorVerificationBanner evidence={evidence} hideWhenVerified
+          pendingListing={stations.some((station) => station.verification_outcome === "pending")} />}
         <form className="inline-form operator-filter" aria-label="Search your stations">
           <input className="field" type="search" name="q" aria-label="Station name or area" placeholder="Search stations by name or area…" defaultValue={q} />
           <select className="field" name="status" aria-label="Station status" defaultValue={status}>

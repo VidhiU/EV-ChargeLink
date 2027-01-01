@@ -21,13 +21,12 @@ export async function loadChargerRevisionDrafts(stationId: string, draftId: stri
   return { drafts, draft };
 }
 
-export function ChargerRevisions({ stationId, charger, drafts, draft, startEdit, offerProof, awaitingReview }: {
+export function ChargerRevisions({ stationId, charger, drafts, draft, startEdit, awaitingReview }: {
   stationId: string;
   charger: Schema["ChargerSummary"];
   drafts: Schema["ChargerRevisionDraftSummary"][];
   draft?: Schema["ChargerRevisionDraftView"];
   startEdit: boolean;
-  offerProof: boolean;
   awaitingReview: boolean;
 }) {
   const path = `/operator/stations/${stationId}`;
@@ -66,7 +65,7 @@ export function ChargerRevisions({ stationId, charger, drafts, draft, startEdit,
           <input type="hidden" name="charger_revision_draft_id" value={draft.id} />
           <input type="hidden" name="draft_version" value={draft.version} />
         </>}
-        <ChargerFields charger={charger} draft={draft?.charger} offerProof={offerProof} />
+        <ChargerFields charger={charger} draft={draft?.charger} />
         <div className="inline-form">
           <button className="outline-button" type="submit" name="intent" value="draft" formNoValidate>Save charger change draft</button>
           <button className="green-button" type="submit" name="intent" value="submit" disabled={stale || awaitingReview}>Submit charger for review</button>

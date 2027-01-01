@@ -13,8 +13,8 @@ export default async function AddVehiclePage() {
       <div className="form-grid">
         <label className="field-label">Make<input className="field" name="make" maxLength={80} required /></label>
         <label className="field-label">Model<input className="field" name="model" maxLength={80} required /></label>
-        <label className="field-label">Registration Number<input className="field" name="registration_number" maxLength={32} required /></label>
-        <label className="field-label">Battery Capacity (kWh)<input className="field" name="battery_kwh" type="number" min=".01" step=".01" required /></label>
+        <label className="field-label">Registration Number<input className="field" name="registration_number" minLength={3} maxLength={32} required /></label>
+        <label className="field-label">Battery Capacity (kWh)<input className="field" name="battery_kwh" type="number" min=".01" max="99999.99" step=".01" required /></label>
       </div>
       <fieldset className="form-fields"><legend className="field-label">Connector Type</legend>
         <div className="choice-grid">
@@ -23,8 +23,8 @@ export default async function AddVehiclePage() {
         </div>
       </fieldset>
       <div className="form-grid">
-        <label className="field-label">Maximum AC Rate (kW)<input className="field" name="max_ac_kw" type="number" min=".01" step=".01" /></label>
-        <label className="field-label">Maximum DC Rate (kW)<input className="field" name="max_dc_kw" type="number" min=".01" step=".01" /></label>
+        <label className="field-label">Maximum AC Rate (kW)<input className="field" name="max_ac_kw" type="number" min=".01" max="99999.99" step=".01" /></label>
+        <label className="field-label">Maximum DC Rate (kW)<input className="field" name="max_dc_kw" type="number" min=".01" max="99999.99" step=".01" /></label>
       </div>
       <label className="checkbox-label tinted-panel"><input type="checkbox" name="is_default" /> Set as default vehicle</label>
       <div className="form-submit"><button className="green-button" type="submit">Continue to location →</button></div>

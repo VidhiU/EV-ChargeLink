@@ -3,6 +3,7 @@ import { api, requireWorkspace } from "@/lib/api";
 import { istDate } from "@/lib/booking-ui";
 import type { Schema } from "@/lib/contracts";
 import { saveOperatorProfile } from "@/app/operations-actions";
+import { contactPhonePattern } from "@/lib/form-validation";
 import { WorkflowForm } from "@/app/workflow-form";
 import { documentLabel } from "@/app/evidence-ui";
 import { ActiveSessions, memberSince, PasswordSecurity, ProfileAvatar, ProfileBreadcrumb, ProfileIcon, ProfilePage } from "@/app/profile-ui";
@@ -61,7 +62,9 @@ export default async function OperatorProfilePage() {
               <label className="field-label">Business or host name<input className="field" name="company" defaultValue={profile.company} maxLength={120} required /></label>
               <label className="field-label">Operator type<input className="field" value={typeLabel} readOnly /></label>
               <label className="field-label">Email address<input className="field" type="email" value={profile.email} readOnly /></label>
-              <label className="field-label">Phone number<input className="field" type="tel" name="phone" defaultValue={profile.phone ?? ""} placeholder="+919000001001" /></label>
+              <label className="field-label">Phone number (optional)<input className="field" type="tel" name="phone" autoComplete="tel"
+                defaultValue={profile.phone ?? ""} placeholder="+919000001001" maxLength={16} pattern={contactPhonePattern}
+                title="Enter + and the country code, followed by digits with no spaces or hyphens." /></label>
               <PayoutDestinationField value={profile.payout_destination} />
             </div>
             <button className="green-button" type="submit">Save profile</button>

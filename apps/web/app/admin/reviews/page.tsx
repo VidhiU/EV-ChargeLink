@@ -95,7 +95,7 @@ async function PendingSubmissions({ token, selected, q }: { token: string; selec
           <label className="field-label">Decision notes<textarea className="field" name="reason" rows={3} maxLength={500} placeholder="Required when rejecting a submission" /></label>
           <div className="inline-form">
             {item.status !== "under_review" && <button className="outline-button" type="submit" name="decision" value="start_review">Start review</button>}
-            <button className="outline-button danger-button" type="submit" name="decision" value="reject">Reject</button>
+            <button className="outline-button danger-button" type="submit" name="decision" value="reject" data-requires-reason="true">Reject</button>
             <button className="green-button" type="submit" name="decision" value="approve">Approve</button>
           </div>
         </WorkflowForm>

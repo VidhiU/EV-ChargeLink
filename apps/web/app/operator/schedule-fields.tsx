@@ -31,9 +31,31 @@ function sameDays(left: number[], right: number[]) {
   return left.length === right.length && right.every((day) => left.includes(day));
 }
 
+function scheduleError(ranges: TimeRange[]) {
+  const hoursByDay = weekdays.map(() => [] as { start: number; end: number }[]);
+  for (const [index, range] of ranges.entries()) {
+    if (!range.opens) return `Enter the opening time for interval ${index + 1}.`;
+    const [hour, minute] = range.opens.split(":").map(Number);
+    const [closingHour, closingMinute] = (range.closes || "00:00").split(":").map(Number);
+    const start = hour * 60 + minute;
+    const end = closingHour * 60 + closingMinute || 24 * 60;
+    if (Math.ceil(start / 60) * 60 + 60 > end) {
+      return `Interval ${index + 1} needs at least one full hour starting on the hour.`;
+    }
+    for (const day of range.days) hoursByDay[day].push({ start, end });
+  }
+  for (const [day, hours] of hoursByDay.entries()) {
+    hours.sort((left, right) => left.start - right.start);
+    if (hours.some((interval, index) => index > 0 && hours[index - 1].end > interval.start)) {
+      return `Operating intervals overlap on ${weekdays[day]}.`;
+    }
+  }
+}
+
 export function ScheduleFields({ schedule, prefix = "" }: { schedule?: Interval[]; prefix?: string }) {
   const fieldId = useId();
   const [ranges, setRanges] = useState(() => groupSchedule(schedule));
+  const warning = scheduleError(ranges);
   const intervalCount = ranges.reduce((total, range) => total + range.days.length, 0);
   const openDays = new Set(ranges.flatMap((range) => range.days));
 
@@ -54,7 +76,8 @@ export function ScheduleFields({ schedule, prefix = "" }: { schedule?: Interval[
   }
 
   return (
-    <fieldset className="form-fields schedule-fields">
+    <fieldset className="form-fields schedule-fields" tabIndex={-1} data-schedule-error={warning}
+      aria-describedby={warning ? `${fieldId}-warning` : undefined}>
       <legend className="field-label">Operating hours <span className="schedule-zone">IST</span></legend>
       <div className="schedule-panel">
         {ranges.map((range, index) => {
@@ -122,6 +145,7 @@ export function ScheduleFields({ schedule, prefix = "" }: { schedule?: Interval[
           <span className="schedule-summary" aria-live="polite">{openDays.size === 7 ? "Open every day" : `${openDays.size} days open · ${7 - openDays.size} closed`}
             {intervalCount >= maxIntervals && " · Weekly interval limit reached"}</span>
         </div>
+        {warning && <p id={`${fieldId}-warning`} className="form-error" role="status">{warning}</p>}
       </div>
     </fieldset>
   );

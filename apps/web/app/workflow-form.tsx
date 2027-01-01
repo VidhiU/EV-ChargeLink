@@ -3,6 +3,7 @@
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { sampleFileError } from "@/lib/uploads";
+import { browserFieldError, formInputError } from "@/lib/form-validation";
 
 export type FormState = { error?: string; notice?: string };
 export type WorkflowAction = (state: FormState, form: FormData) => Promise<FormState>;
@@ -15,7 +16,7 @@ export function WorkflowForm({ action, children, className, id, resetOnSuccess =
   resetOnSuccess?: boolean;
 }) {
   const [state, submit, pending] = useActionState(action, {});
-  const [fileError, setFileError] = useState("");
+  const [inputError, setInputError] = useState("");
   const form = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -24,24 +25,26 @@ export function WorkflowForm({ action, children, className, id, resetOnSuccess =
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter);
-    const error = sampleFileError(data);
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const data = new FormData(event.currentTarget, submitter);
+    const error = formInputError(event.currentTarget, submitter) ?? sampleFileError(data);
     if (error) {
-      setFileError(error);
+      setInputError(error);
       return;
     }
-    setFileError("");
+    setInputError("");
     startTransition(() => submit(data));
   }
 
   return (
-    <form ref={form} id={id} className={className ?? "workflow-form"} action={submit} onSubmit={onSubmit}>
+    <form ref={form} id={id} className={className ?? "workflow-form"} action={submit} onSubmit={onSubmit}
+      onInvalid={(event) => setInputError(browserFieldError(event.target))} onInput={() => setInputError("")}>
       <fieldset disabled={pending} className="form-fields">
         {children}
       </fieldset>
       {pending && <p className="muted" role="status">Saving…</p>}
-      {!pending && !fileError && state.notice && <p className="green-text" role="status">{state.notice}</p>}
-      {(fileError || state.error) && <p className="form-error" role="alert">{fileError || state.error}</p>}
+      {!pending && !inputError && state.notice && <p className="green-text" role="status">{state.notice}</p>}
+      {(inputError || state.error) && <p className="form-error" role="alert">{inputError || state.error}</p>}
     </form>
   );
 }
